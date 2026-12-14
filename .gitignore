@@ -11,6 +11,10 @@ node_modules/
 dist/
 build/
 .next/
+.open-next/
+.wrangler/
+.dev.vars
+cloudflare-env.d.ts
 out/
 *.tsbuildinfo
 
