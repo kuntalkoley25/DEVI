@@ -3,6 +3,10 @@ node_modules/
 .pnp
 .pnp.js
 
+# Vercel local links & env pulls
+.vercel/
+.env.vercel
+
 # Builds & caches
 dist/
 build/

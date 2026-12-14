@@ -1,0 +1,316 @@
+// PostgreSQL Prisma Schema for Vercel production deployment.
+// Mirrors all tables in schema.prisma 1:1.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 1. users
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String?  @unique
+  phone        String   @unique
+  passwordHash String   @map("password_hash")
+  role         String   @default("customer")
+  panNumberEnc String?  @map("pan_number")
+  panLast4     String?  @map("pan_last4")
+  tier         String   @default("Gold Elite")
+  rewardPoints Int      @default(0) @map("reward_points")
+  memberSince  Int      @default(2026) @map("member_since")
+  avatarUrl    String?  @map("avatar_url")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  addresses           Address[]
+  metalRateUpdates    MetalRate[]
+  cartItems           CartItem[]
+  wishlists           Wishlist[]
+  orders              Order[]
+  bespokeAppointments BespokeAppointment[]
+  returnRequests      ReturnRequest[]
+
+  @@map("users")
+}
+
+// 2. addresses
+model Address {
+  id        String  @id @default(uuid())
+  userId    String  @map("user_id")
+  fullName  String  @map("full_name")
+  phone     String
+  line1     String
+  line2     String?
+  city      String
+  state     String
+  pincode   String
+  isDefault Boolean @default(false) @map("is_default")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("addresses")
+}
+
+// 3. categories
+model Category {
+  id           String     @id @default(uuid())
+  name         String
+  slug         String     @unique
+  parentId     String?    @map("parent_id")
+  imageUrl     String?    @map("image_url")
+  displayOrder Int        @default(0) @map("display_order")
+
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryTree")
+  products Product[]
+
+  @@map("categories")
+}
+
+// 4. products
+model Product {
+  id             String   @id @default(uuid())
+  categoryId     String   @map("category_id")
+  name           String
+  slug           String   @unique
+  description    String
+  metalType      String   @map("metal_type")
+  purity         String
+  hallmarkCertNo String   @map("hallmark_cert_no")
+  hallmarkCenter String   @default("DEVI Quality Studio, Jaipur • Anti-Tarnish & Nickel-Free") @map("hallmark_center")
+  occasion       String   @default("Bridal")
+  gemstoneType   String   @default("Kundan & Ruby") @map("gemstone_type")
+  collectionTag  String   @default("THE BRIDAL COLLECTION") @map("collection_tag")
+  rating         Float    @default(4.9)
+  reviewCount    Int      @default(0) @map("review_count")
+  highlightsJson String   @default("[]") @map("highlights_json")
+  specsJson      String   @default("{}") @map("specs_json")
+  isFeatured     Boolean  @default(false) @map("is_featured")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  category  Category         @relation(fields: [categoryId], references: [id])
+  variants  ProductVariant[]
+  wishlists Wishlist[]
+
+  @@map("products")
+}
+
+// 5. product_variants
+model ProductVariant {
+  id                String  @id @default(uuid())
+  productId         String  @map("product_id")
+  sku               String  @unique
+  size              String
+  grossWeightG      Float   @map("gross_weight_g")
+  netWeightG        Float   @map("net_weight_g")
+  makingChargeType  String  @map("making_charge_type")
+  makingChargeValue Float   @map("making_charge_value")
+  stoneCharge       Float   @default(0) @map("stone_charge")
+  stockQty          Int     @default(0) @map("stock_qty")
+  lowStockThreshold Int     @default(3) @map("low_stock_threshold")
+  mediaUrls         String  @default("[]") @map("media_urls")
+
+  product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@map("product_variants")
+}
+
+// 6. metal_rates
+model MetalRate {
+  id            Int      @id @default(autoincrement())
+  metalType     String   @map("metal_type")
+  purity        String
+  ratePerGram   Float    @map("rate_per_gram")
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+  updatedBy     String   @map("updated_by")
+
+  updater User @relation(fields: [updatedBy], references: [id])
+
+  @@index([metalType, purity, effectiveFrom])
+  @@map("metal_rates")
+}
+
+// 7. cart_items
+model CartItem {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  variantId String   @map("variant_id")
+  quantity  Int      @default(1)
+  addedAt   DateTime @default(now()) @map("added_at")
+
+  user    User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, variantId])
+  @@map("cart_items")
+}
+
+// 8. wishlists
+model Wishlist {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  productId String   @map("product_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@map("wishlists")
+}
+
+// 9. orders
+model Order {
+  id                 String    @id @default(uuid())
+  orderNumber        String    @unique @map("order_number")
+  userId             String    @map("user_id")
+  shippingAddress    String    @map("shipping_address")
+  subtotal           Float
+  gstAmount          Float     @map("gst_amount")
+  discountAmount     Float     @default(0) @map("discount_amount")
+  giftWrapAmount     Float     @default(0) @map("gift_wrap_amount")
+  promoCode          String?   @map("promo_code")
+  totalAmount        Float     @map("total_amount")
+  status             String    @default("pending")
+  priceLockExpiresAt DateTime? @map("price_lock_expires_at")
+  stockReleased      Boolean   @default(false) @map("stock_released")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  user           User            @relation(fields: [userId], references: [id])
+  items          OrderItem[]
+  payments       Payment[]
+  shipments      Shipment[]
+  returnRequests ReturnRequest[]
+
+  @@map("orders")
+}
+
+// 10. order_items
+model OrderItem {
+  id                   String @id @default(uuid())
+  orderId              String @map("order_id")
+  variantId            String @map("variant_id")
+  quantity             Int
+  metalRateSnapshot    Float  @map("metal_rate_snapshot")
+  makingChargeSnapshot Float  @map("making_charge_snapshot")
+  stoneChargeSnapshot  Float  @map("stone_charge_snapshot")
+  gstSnapshot          Float  @map("gst_snapshot")
+  lineTotal            Float  @map("line_total")
+
+  order   Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id])
+
+  @@map("order_items")
+}
+
+// 11. payments
+model Payment {
+  id                String   @id @default(uuid())
+  orderId           String   @map("order_id")
+  razorpayOrderId   String?  @map("razorpay_order_id")
+  razorpayPaymentId String?  @map("razorpay_payment_id")
+  razorpaySignature String?  @map("razorpay_signature")
+  amount            Float
+  status            String   @default("created")
+  idempotencyKey    String   @unique @map("idempotency_key")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
+
+// 12. shipments
+model Shipment {
+  id                String   @id @default(uuid())
+  orderId           String   @map("order_id")
+  shiprocketOrderId String?  @map("shiprocket_order_id")
+  awbCode           String?  @map("awb_code")
+  courierName       String?  @map("courier_name")
+  trackingUrl       String?  @map("tracking_url")
+  status            String   @default("Order Placed")
+  statusDetail      String?  @map("status_detail")
+  estimatedDelivery String?  @map("estimated_delivery")
+  checkpointsJson   String   @default("[]") @map("checkpoints_json")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("shipments")
+}
+
+// Supporting Tables
+model OtpSession {
+  id         String   @id @default(uuid())
+  identifier String
+  otpHash    String   @map("otp_hash")
+  expiresAt  DateTime @map("expires_at")
+  attempts   Int      @default(0)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([identifier])
+  @@map("otp_sessions")
+}
+
+model Coupon {
+  id             String   @id @default(uuid())
+  code           String   @unique
+  discountType   String   @map("discount_type")
+  discountValue  Float    @map("discount_value")
+  minOrderAmount Float    @default(0) @map("min_order_amount")
+  maxDiscount    Float?   @map("max_discount")
+  description    String
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("coupons")
+}
+
+model BespokeAppointment {
+  id            String   @id @default(uuid())
+  userId        String?  @map("user_id")
+  customerName  String   @map("customer_name")
+  customerPhone String   @map("customer_phone")
+  customerEmail String?  @map("customer_email")
+  productId     String?  @map("product_id")
+  preferredDate String   @map("preferred_date")
+  atelierCity   String   @default("Mumbai Flagship Atelier") @map("atelier_city")
+  notes         String?
+  status        String   @default("Confirmed")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("bespoke_appointments")
+}
+
+model ReturnRequest {
+  id        String   @id @default(uuid())
+  orderId   String   @map("order_id")
+  userId    String   @map("user_id")
+  type      String
+  reason    String
+  status    String   @default("Under Review")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("return_requests")
+}
+
+model StoreSetting {
+  key       String   @id
+  valueJson String   @map("value_json")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("store_settings")
+}

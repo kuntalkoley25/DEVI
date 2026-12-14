@@ -325,13 +325,18 @@ adminRouter.post(
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "upload";
     const safeName = `${baseName}-${Date.now()}.${ext}`;
-    const imagesDir = path.resolve(__dirname, "../../public/images");
-    await fs.mkdir(imagesDir, { recursive: true });
-    await fs.writeFile(
-      path.join(imagesDir, safeName),
-      Buffer.from(match[2], "base64")
-    );
-    res.status(201).json({ url: `/images/${safeName}` });
+    try {
+      const imagesDir = path.resolve(__dirname, "../../public/images");
+      await fs.mkdir(imagesDir, { recursive: true });
+      await fs.writeFile(
+        path.join(imagesDir, safeName),
+        Buffer.from(match[2], "base64")
+      );
+      res.status(201).json({ url: `/images/${safeName}` });
+    } catch {
+      // Serverless / read-only filesystem fallback: return inline base64 data URL
+      res.status(201).json({ url: parsed.data.dataUrl.trim() });
+    }
   }
 );
 

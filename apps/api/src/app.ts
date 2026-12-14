@@ -20,9 +20,26 @@ export function createApp() {
     })
   );
 
+  const allowedOrigins = config.webOrigin
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   app.use(
     cors({
-      origin: [config.webOrigin, "http://localhost:3000", "http://127.0.0.1:3000"],
+      origin: (origin, callback) => {
+        if (
+          !origin ||
+          allowedOrigins.includes(origin) ||
+          origin === "http://localhost:3000" ||
+          origin === "http://127.0.0.1:3000" ||
+          origin.endsWith(".vercel.app")
+        ) {
+          callback(null, true);
+        } else {
+          callback(null, false);
+        }
+      },
       credentials: true,
     })
   );
