@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: devi_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: devi_admin
+      POSTGRES_PASSWORD: devi_secure_password
+      POSTGRES_DB: devi_jewelry
+    ports:
+      - "5432:5432"
+    volumes:
+      - devi_pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: devi_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - devi_redisdata:/data
+
+volumes:
+  devi_pgdata:
+  devi_redisdata:

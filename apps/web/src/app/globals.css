@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+:root {
+  --bg-ivory: #FAF7F0;
+  --bg-cream: #F5EFE4;
+  --bg-card: #FFFFFF;
+  --border-sand: #E6DEC8;
+  --border-soft: #EDE6D6;
+  --gold-primary: #C5A059;
+  --gold-hover: #B48E45;
+  --gold-deep: #8B6D38;
+  --gold-soft: #F5EAD4;
+  --text-ink: #1F1A14;
+  --text-muted: #6E6356;
+  --velvet-maroon: #4A141C;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-ivory);
+    color: var(--text-ink);
+    font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-serif {
+    font-family: var(--font-serif), Georgia, serif;
+  }
+
+  .font-brand {
+    font-family: var(--font-brand), var(--font-serif), Georgia, serif;
+  }
+}
+
+.devi-gold-btn {
+  background: linear-gradient(180deg, #D3B26E 0%, #BA9249 100%);
+  color: #1F1A14;
+  border: 1px solid #B0893E;
+  transition: all 0.2s ease;
+}
+.devi-gold-btn:hover {
+  background: linear-gradient(180deg, #C9A65E 0%, #AC843B 100%);
+  box-shadow: 0 4px 14px rgba(186, 146, 73, 0.28);
+}
+
+.devi-card {
+  background: #FFFFFF;
+  border: 1px solid #E6DEC8;
+  border-radius: 12px;
+}
+
+.devi-soft-card {
+  background: #F6F0E4;
+  border: 1px solid #E6DEC8;
+  border-radius: 12px;
+}

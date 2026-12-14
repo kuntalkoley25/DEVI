@@ -1,0 +1,19 @@
+{
+  "name": "devi-jewelry-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DEVI Jewelry - Unified Luxury Jewelry Web Storefront, Admin Portal, Shared API & Native Android App",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "db:generate": "npm --workspace=apps/api run db:generate",
+    "db:push": "npm --workspace=apps/api run db:push",
+    "db:seed": "npm --workspace=apps/api run db:seed",
+    "dev:api": "npm --workspace=apps/api run dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "build": "npm --workspace=apps/api run build && npm --workspace=apps/web run build",
+    "test": "npm --workspace=apps/api test"
+  }
+}
