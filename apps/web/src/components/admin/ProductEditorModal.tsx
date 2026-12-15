@@ -75,6 +75,7 @@ export function ProductEditorModal({
   const [collectionTag, setCollectionTag] = useState("THE BRIDAL COLLECTION");
   const [isFeatured, setIsFeatured] = useState(false);
   const [isActive, setIsActive] = useState(true);
+  const [returnPolicy, setReturnPolicy] = useState("7 Days Returnable");
   const [highlightsText, setHighlightsText] = useState("");
   const [specsText, setSpecsText] = useState("");
 
@@ -113,9 +114,17 @@ export function ProductEditorModal({
       setCollectionTag(product.collectionTag);
       setIsFeatured(product.isFeatured);
       setIsActive(product.isActive);
+      const savedPolicy = product.specs?.["Return Policy"];
+      setReturnPolicy(
+        savedPolicy ||
+          (product.slug?.toLowerCase().includes("earring")
+            ? "7 Days Replacement"
+            : "7 Days Returnable")
+      );
       setHighlightsText((product.highlights || []).join("\n"));
       setSpecsText(
         Object.entries(product.specs || {})
+          .filter(([k]) => k.toLowerCase() !== "return policy")
           .map(([k, val]) => `${k}: ${val}`)
           .join("\n")
       );
@@ -143,6 +152,7 @@ export function ProductEditorModal({
       setCollectionTag("THE BRIDAL COLLECTION");
       setIsFeatured(false);
       setIsActive(true);
+      setReturnPolicy("7 Days Returnable");
       setHighlightsText("1-Gram Micro Gold-Plated\nNickel-Free & Anti-Tarnish");
       setSpecsText("Base Alloy: Artisanal Brass\nClosure: Comfort Fit");
       setSku(`DJ-${Math.floor(1000 + Math.random() * 9000)}`);
@@ -216,6 +226,7 @@ export function ProductEditorModal({
             specs[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
           }
         });
+      specs["Return Policy"] = returnPolicy;
 
       const payload = {
         categoryId,
@@ -403,6 +414,20 @@ export function ProductEditorModal({
                 onChange={(e) => setHallmarkCenter(e.target.value)}
                 className="mt-1 w-full bg-white border border-[#DED4BE] rounded-lg px-3 py-2"
               />
+            </div>
+            <div>
+              <label className="font-semibold text-[#4B4237]">
+                Return &amp; Replacement Policy
+              </label>
+              <select
+                value={returnPolicy}
+                onChange={(e) => setReturnPolicy(e.target.value)}
+                className="mt-1 w-full bg-white border border-[#DED4BE] rounded-lg px-3 py-2"
+              >
+                <option value="7 Days Returnable">7 Days Returnable (Returnable Product)</option>
+                <option value="7 Days Replacement">7 Days Replacement (Non-Returnable • Swap Only)</option>
+                <option value="Non-Returnable">Non-Returnable (Final Sale)</option>
+              </select>
             </div>
           </div>
 

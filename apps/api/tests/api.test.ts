@@ -350,6 +350,14 @@ describe("DEVI Jewelry Shared API & PRD Integrity", () => {
     expect(res.status).toBe(200);
     expect(res.body.serviceable).toBe(true);
     expect(res.body.city).toBe("New Delhi");
+
+    const panRes = await request(app).get("/api/v1/shipping/serviceability?pincode=712201");
+    expect(panRes.status).toBe(200);
+    expect(panRes.body.serviceable).toBe(true);
+    expect(panRes.body.panIndia).toBe(true);
+    expect(panRes.body.deliveryFee).toBe(0);
+    expect(panRes.body.codAvailable).toBe(false);
+    expect(panRes.body.state).toBe("West Bengal");
   });
 
   it("rejects malformed or forged Firebase ID tokens on /auth/firebase", async () => {

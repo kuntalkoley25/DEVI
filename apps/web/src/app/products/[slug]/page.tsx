@@ -6,6 +6,13 @@ import { useParams, useRouter } from "next/navigation";
 import {
   ZoomIn,
   RotateCw,
+  RotateCcw,
+  RefreshCw,
+  Ban,
+  PackageX,
+  Lock,
+  MapPin,
+  Loader2,
   Star,
   Heart,
   ArrowRight,
@@ -23,6 +30,7 @@ import { BespokeModal } from "@/components/BespokeModal";
 import { apiFetch, formatINR } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useStoreSettings } from "@/context/StoreSettingsContext";
+import { loadSavedLocation } from "@/lib/location";
 
 interface VariantPricing {
   ratePerGram: number;
@@ -90,14 +98,59 @@ export default function ProductDetailPage() {
   const [addedBanner, setAddedBanner] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
 
-  const [pincode, setPincode] = useState("110003");
+  const [pincode, setPincode] = useState("");
+  const [checkingPin, setCheckingPin] = useState(false);
   const [serviceInfo, setServiceInfo] = useState<{
+    pincode: string;
     serviceable: boolean;
+    panIndia?: boolean;
     city: string;
+    state: string;
     courierName: string;
     estimatedDeliveryDate: string;
   } | null>(null);
   const [pinError, setPinError] = useState("");
+
+  const runPincodeCheck = async (pinValue: string) => {
+    const clean = pinValue.trim();
+    if (!/^[1-9][0-9]{5}$/.test(clean)) {
+      setServiceInfo(null);
+      setPinError("Please enter a valid 6-digit Indian PIN code.");
+      return;
+    }
+    setPinError("");
+    setCheckingPin(true);
+    try {
+      const res = await apiFetch<{
+        pincode: string;
+        serviceable: boolean;
+        panIndia?: boolean;
+        city: string;
+        state: string;
+        courierName: string;
+        estimatedDeliveryDate: string;
+      }>(`/shipping/serviceability?pincode=${encodeURIComponent(clean)}`);
+      setServiceInfo(res);
+    } catch (err) {
+      setServiceInfo(null);
+      setPinError(err instanceof Error ? err.message : "Invalid PIN code");
+    } finally {
+      setCheckingPin(false);
+    }
+  };
+
+  useEffect(() => {
+    const saved = loadSavedLocation();
+    let pin = saved?.postcode?.trim() || "";
+    if (!pin && saved?.fullAddress) {
+      const m = saved.fullAddress.match(/\b\d{6}\b/);
+      if (m) pin = m[0];
+    }
+    if (/^[1-9][0-9]{5}$/.test(pin)) {
+      setPincode(pin);
+      void runPincodeCheck(pin);
+    }
+  }, []);
 
   useEffect(() => {
     if (!params.slug) return;
@@ -170,19 +223,7 @@ export default function ProductDetailPage() {
 
   const handleCheckPincode = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPinError("");
-    try {
-      const res = await apiFetch<{
-        serviceable: boolean;
-        city: string;
-        courierName: string;
-        estimatedDeliveryDate: string;
-      }>(`/shipping/serviceability?pincode=${encodeURIComponent(pincode)}`);
-      setServiceInfo(res);
-    } catch (err) {
-      setServiceInfo(null);
-      setPinError(err instanceof Error ? err.message : "Invalid PIN code");
-    }
+    await runPincodeCheck(pincode);
   };
 
   if (!product || !variant) {
@@ -199,6 +240,24 @@ export default function ProductDetailPage() {
 
   const p = variant.pricing;
   const emiMonthly = Math.round(p.subtotal / 12);
+
+  // Derive per-product return / replacement mode from Admin-editable specs or category defaults
+  const rawPolicy = (product.specs?.["Return Policy"] || "").toLowerCase();
+  const isEarringOrHygiene =
+    product.category?.slug === "earrings" ||
+    product.slug.toLowerCase().includes("earring");
+  const returnMode: "returnable" | "replacement" | "non-returnable" =
+    rawPolicy.includes("non-return") || rawPolicy.includes("no return")
+      ? rawPolicy.includes("replace")
+        ? "replacement"
+        : "non-returnable"
+      : rawPolicy.includes("replace")
+        ? "replacement"
+        : rawPolicy.includes("returnable")
+          ? "returnable"
+          : isEarringOrHygiene
+            ? "replacement"
+            : "returnable";
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F0]">
@@ -423,6 +482,155 @@ export default function ProductDetailPage() {
               </button>
             </div>
 
+            {/* Product Assurances Grid (Returnability, 7-Day Policy, Free Delivery, Secure Transaction) */}
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <div className="flex items-start gap-2.5 rounded-xl bg-white border border-[#E6DEC8] p-3">
+                <span
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    returnMode === "returnable"
+                      ? "bg-[#E6F3EA] text-[#216B42]"
+                      : "bg-[#F6EFE2] text-[#8B6D38]"
+                  }`}
+                >
+                  {returnMode === "returnable" ? (
+                    <RotateCcw className="w-4 h-4" />
+                  ) : (
+                    <Ban className="w-4 h-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold text-[#1F1A14] leading-tight">
+                    {returnMode === "returnable"
+                      ? "Returnable Product"
+                      : "Non-Returnable"}
+                  </p>
+                  <p className="text-[11px] text-[#6E6356] mt-0.5 leading-snug">
+                    {returnMode === "returnable"
+                      ? "Easy doorstep pickup"
+                      : returnMode === "replacement"
+                        ? "Hygiene-sealed piece"
+                        : "Final handcrafted piece"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5 rounded-xl bg-white border border-[#E6DEC8] p-3">
+                <span
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    returnMode === "non-returnable"
+                      ? "bg-[#F4ECEA] text-[#8B4338]"
+                      : "bg-[#F6EFE2] text-[#8B6D38]"
+                  }`}
+                >
+                  {returnMode === "returnable" ? (
+                    <RotateCcw className="w-4 h-4" />
+                  ) : returnMode === "replacement" ? (
+                    <RefreshCw className="w-4 h-4" />
+                  ) : (
+                    <PackageX className="w-4 h-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold text-[#1F1A14] leading-tight">
+                    {returnMode === "returnable"
+                      ? "7 Days Returnable"
+                      : returnMode === "replacement"
+                        ? "7 Days Replacement"
+                        : "No Return / Swap"}
+                  </p>
+                  <p className="text-[11px] text-[#6E6356] mt-0.5 leading-snug">
+                    {returnMode === "returnable"
+                      ? "Unused with intact tag"
+                      : returnMode === "replacement"
+                        ? "Free replacement if damaged"
+                        : "Made-to-order policy"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5 rounded-xl bg-white border border-[#E6DEC8] p-3">
+                <span className="w-8 h-8 rounded-lg bg-[#E6F3EA] text-[#216B42] flex items-center justify-center shrink-0">
+                  <Truck className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold text-[#1F1A14] leading-tight">
+                    Free Delivery
+                  </p>
+                  <p className="text-[11px] text-[#6E6356] mt-0.5 leading-snug">
+                    Pan-India insured shipping
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5 rounded-xl bg-white border border-[#E6DEC8] p-3">
+                <span className="w-8 h-8 rounded-lg bg-[#F6EFE2] text-[#8B6D38] flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold text-[#1F1A14] leading-tight">
+                    Secure Transaction
+                  </p>
+                  <p className="text-[11px] text-[#6E6356] mt-0.5 leading-snug">
+                    Encrypted UPI &amp; Cards
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Always-Visible Pan-India PIN Code Availability Checker */}
+            <div className="rounded-xl bg-[#F6F1E6] border border-[#E6DEC8] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1F1A14]">
+                  <MapPin className="w-4 h-4 text-[#8B6D38] shrink-0" />
+                  <span>Check Delivery &amp; Availability</span>
+                </div>
+                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white border border-[#DED4BE] text-[#8B6D38]">
+                  Pan India Delivery
+                </span>
+              </div>
+
+              <form onSubmit={handleCheckPincode} className="flex gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={pincode}
+                  onChange={(e) => setPincode(e.target.value.replace(/\D/g, ""))}
+                  placeholder="Enter 6-digit PIN code (e.g. 712201)"
+                  aria-label="Enter 6-digit Indian PIN code"
+                  className="flex-1 min-w-0 bg-white border border-[#DED4BE] rounded-lg px-3 py-2 text-xs text-[#1F1A14] focus:outline-none focus:border-[#B59149]"
+                />
+                <button
+                  type="submit"
+                  disabled={checkingPin}
+                  className="px-4 py-2 rounded-lg bg-white border border-[#C5A059] text-[#8B6D38] text-xs font-semibold hover:bg-[#FAF6EC] cursor-pointer shrink-0 inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {checkingPin && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{checkingPin ? "Checking..." : "Check"}</span>
+                </button>
+              </form>
+
+              {pinError && <p className="text-xs text-red-700">{pinError}</p>}
+
+              {serviceInfo && serviceInfo.serviceable && (
+                <div className="bg-[#E6F3EA] border border-[#B8DEC5] text-[#216B42] px-3 py-2.5 rounded-lg text-xs space-y-1">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {variant.stockQty > 0
+                        ? `Available for Delivery to ${serviceInfo.city}, ${serviceInfo.state} (${serviceInfo.pincode})`
+                        : `Deliverable to ${serviceInfo.city}, ${serviceInfo.state} (${serviceInfo.pincode}) — Currently Out of Stock`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#216B42]/90 pl-5.5">
+                    Free Pan-India delivery by{" "}
+                    <strong>{serviceInfo.estimatedDeliveryDate}</strong> via{" "}
+                    {serviceInfo.courierName}.
+                  </p>
+                </div>
+              )}
+            </div>
+
             {/* 3 Expandable Accordions matching Screenshot 5 & PRD §3.1 */}
             <div className="border-t border-[#E2D8C3] divide-y divide-[#E2D8C3]">
               {/* Accordion 1: Product Specifications + Dynamic Price Breakdown */}
@@ -529,37 +737,26 @@ export default function ProductDetailPage() {
                   {openAccordion === 2 ? <Minus className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                 </button>
                 {openAccordion === 2 && (
-                  <div className="pb-4 space-y-3 text-xs text-[#4B4237]">
+                  <div className="pb-4 space-y-2 text-xs text-[#4B4237]">
                     <p>
-                      100% Insured nationwide dispatch via BlueDart Air / Shiprocket. 15-day effortless exchange on unworn creations.
+                      <strong>Pan-India Free Delivery:</strong> 100% insured nationwide dispatch via BlueDart Air / Shiprocket to all serviceable Indian PIN codes at ₹0 delivery charge.
                     </p>
-                    <form onSubmit={handleCheckPincode} className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        maxLength={6}
-                        value={pincode}
-                        onChange={(e) => setPincode(e.target.value)}
-                        placeholder="Enter 6-digit PIN code"
-                        className="flex-1 min-w-0 bg-white border border-[#DED4BE] rounded-lg px-3 py-2 text-xs"
-                      />
-                      <button
-                        type="submit"
-                        className="px-3.5 py-2 rounded-lg border border-[#C5A059] text-[#8B6D38] font-semibold hover:bg-[#FAF6EC] cursor-pointer shrink-0"
-                      >
-                        Check Delivery
-                      </button>
-                    </form>
-                    {pinError && <p className="text-red-700">{pinError}</p>}
-                    {serviceInfo && (
-                      <div className="flex items-center gap-2 text-[#216B42] bg-[#E6F3EA] px-3 py-2 rounded-lg">
-                        <Truck className="w-4 h-4 shrink-0" />
-                        <span>
-                          Deliverable to <strong>{serviceInfo.city}</strong> by{" "}
-                          <strong>{serviceInfo.estimatedDeliveryDate}</strong> via{" "}
-                          {serviceInfo.courierName}
-                        </span>
-                      </div>
-                    )}
+                    <p>
+                      <strong>Return &amp; Replacement Policy:</strong>{" "}
+                      {returnMode === "returnable"
+                        ? "This creation is eligible for a 7-day return or size exchange when unworn with intact DEVI security seal."
+                        : returnMode === "replacement"
+                          ? "Due to hygiene standards, this piece is non-returnable for refund, but covered by a free 7-day replacement for transit damage or manufacturing defects."
+                          : "This custom-crafted creation is non-returnable (final sale)."}
+                    </p>
+                    <div className="flex flex-wrap gap-3 pt-1">
+                      <Link href="/legal?tab=shipping" className="text-[#8B6D38] font-semibold hover:underline">
+                        View Shipping Policy →
+                      </Link>
+                      <Link href="/legal?tab=refund" className="text-[#8B6D38] font-semibold hover:underline">
+                        View Return Policy →
+                      </Link>
+                    </div>
                   </div>
                 )}
               </div>
