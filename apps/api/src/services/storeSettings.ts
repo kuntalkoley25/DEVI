@@ -92,7 +92,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
       { label: "SHOP", href: "/shop" },
       { label: "COLLECTIONS", href: "/shop?occasion=Bridal" },
       { label: "THE ATELIER", href: "/shop?metal_type=gold-plated" },
-      { label: "CONTACT", href: "/account/appointments" },
+      { label: "CONTACT", href: "/legal?tab=contact" },
     ],
   },
   hero: {
@@ -189,7 +189,12 @@ function mergeSettings(partial?: Partial<StoreSettings>): StoreSettings {
       ...DEFAULT_STORE_SETTINGS.header,
       ...(partial.header || {}),
       navLinks: Array.isArray(partial.header?.navLinks)
-        ? partial.header.navLinks
+        ? partial.header.navLinks.map((nav) =>
+            nav.label?.trim().toUpperCase() === "CONTACT" &&
+            nav.href === "/account/appointments"
+              ? { ...nav, href: "/legal?tab=contact" }
+              : nav
+          )
         : DEFAULT_STORE_SETTINGS.header.navLinks,
     },
     hero: { ...DEFAULT_STORE_SETTINGS.hero, ...(partial.hero || {}) },

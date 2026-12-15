@@ -94,7 +94,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
       { label: "SHOP", href: "/shop" },
       { label: "COLLECTIONS", href: "/shop?occasion=Bridal" },
       { label: "THE ATELIER", href: "/shop?metal_type=gold-plated" },
-      { label: "CONTACT", href: "/account/appointments" },
+      { label: "CONTACT", href: "/legal?tab=contact" },
     ],
   },
   hero: {
@@ -202,7 +202,21 @@ export function StoreSettingsProvider({
     try {
       const res = await apiFetch<{ settings: StoreSettings }>("/store-settings");
       if (res?.settings) {
-        setSettings(res.settings);
+        const normalizedNavLinks = Array.isArray(res.settings.header?.navLinks)
+          ? res.settings.header.navLinks.map((nav) =>
+              nav.label.trim().toUpperCase() === "CONTACT" &&
+              nav.href === "/account/appointments"
+                ? { ...nav, href: "/legal?tab=contact" }
+                : nav
+            )
+          : res.settings.header?.navLinks;
+        setSettings({
+          ...res.settings,
+          header: {
+            ...res.settings.header,
+            navLinks: normalizedNavLinks,
+          },
+        });
       }
     } catch {
       // keep defaults if offline
