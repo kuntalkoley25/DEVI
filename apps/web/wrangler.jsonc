@@ -14,6 +14,10 @@
   "build": {
     "command": "npx opennextjs-cloudflare build"
   },
+  "vars": {
+    "NEXT_PUBLIC_API_URL": "https://devi-api.kuntalkoley25.workers.dev",
+    "API_INTERNAL_URL": "https://devi-api.kuntalkoley25.workers.dev"
+  },
   "observability": {
     "enabled": true
   }

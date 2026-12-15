@@ -42,14 +42,58 @@ function inr(n: number): string {
   return `Rs. ${Math.round(n).toLocaleString("en-IN")}`;
 }
 
-export function generateGstInvoicePdf(order: InvoiceOrderInput): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: "A4", margin: 45 });
-    const chunks: Buffer[] = [];
+function buildMinimalPdfFallback(order: InvoiceOrderInput): Buffer {
+  const escPdf = (s: string) =>
+    s.replace(/[()\\]/g, "\\$&").replace(/[^\x20-\x7E]/g, " ");
+  const lines = [
+    `DEVI - HANDCRAFTED IMITATION & FASHION JEWELLERY`,
+    `TAX INVOICE (HSN 7117) - INV-${order.orderNumber.replace("#", "")}`,
+    `Date: ${order.createdAt.toISOString().slice(0, 10)}`,
+    `Customer: ${order.customerName} (${order.customerPhone})`,
+    `Ship To: ${[order.shippingAddress.line1, order.shippingAddress.city, order.shippingAddress.state, order.shippingAddress.pincode].filter(Boolean).join(", ")}`,
+    `------------------------------------------------------------`,
+    ...order.items.map(
+      (it) =>
+        `${it.name} [${it.sku}] x${it.quantity}  Rs.${Math.round(it.lineTotal)}`
+    ),
+    `------------------------------------------------------------`,
+    `Subtotal: Rs.${Math.round(order.subtotal)}   GST (3%): Rs.${Math.round(order.gstAmount)}`,
+    `Grand Total (INR): Rs.${Math.round(order.totalAmount)}`,
+  ];
+  const textOps = lines
+    .map((line, i) => `BT /F1 10 Tf 45 ${760 - i * 16} Td (${escPdf(line)}) Tj ET`)
+    .join("\n");
+  const objects = [
+    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
+    `4 0 obj << /Length ${Buffer.byteLength(textOps)} >> stream\n${textOps}\nendstream endobj\n`,
+    "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf));
+    pdf += obj;
+  }
+  const xrefOffset = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) {
+    pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return Buffer.from(pdf, "utf8");
+}
 
-    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
-    doc.on("error", reject);
+export function generateGstInvoicePdf(order: InvoiceOrderInput): Promise<Buffer> {
+  return new Promise((resolve) => {
+    try {
+      const doc = new PDFDocument({ size: "A4", margin: 45 });
+      const chunks: Buffer[] = [];
+
+      doc.on("data", (chunk: Buffer) => chunks.push(chunk));
+      doc.on("end", () => resolve(Buffer.concat(chunks)));
+      doc.on("error", () => resolve(buildMinimalPdfFallback(order)));
 
     const sellerState = "Maharashtra";
     const buyerState = order.shippingAddress.state || "Maharashtra";
@@ -268,5 +312,8 @@ export function generateGstInvoicePdf(order: InvoiceOrderInput): Promise<Buffer>
       );
 
     doc.end();
+    } catch {
+      resolve(buildMinimalPdfFallback(order));
+    }
   });
 }

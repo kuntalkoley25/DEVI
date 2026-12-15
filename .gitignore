@@ -9,6 +9,7 @@ node_modules/
 
 # Builds & caches
 dist/
+dist-worker/
 build/
 .next/
 .open-next/

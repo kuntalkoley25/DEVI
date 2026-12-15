@@ -1,0 +1,23 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "devi-api",
+  "main": "src/worker.ts",
+  "compatibility_date": "2025-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "devi-db",
+      "database_id": "3ffbc66b-af60-48a6-a3fb-059434f467ed"
+    }
+  ],
+  "vars": {
+    "NODE_ENV": "production",
+    "WEB_ORIGIN": "https://devi.kuntalkoley25.workers.dev"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

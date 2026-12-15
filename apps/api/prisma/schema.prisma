@@ -3,7 +3,8 @@
 // For production PostgreSQL 16+, use prisma/schema.postgresql.prisma.
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
 }
 
 datasource db {
