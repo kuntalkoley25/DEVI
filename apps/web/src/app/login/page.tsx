@@ -126,14 +126,21 @@ function LoginFormContent() {
   return (
     <main className="flex-1 flex items-center justify-center px-3 sm:px-4 py-8 sm:py-12">
       <div className="devi-card max-w-md w-full p-5 sm:p-7 space-y-6">
-        <div className="text-center space-y-1.5">
+        <div className="text-center space-y-2">
+          <div className="flex justify-center pb-1">
+            <img
+              src="/images/devi-logo-full.png"
+              alt="DEVI"
+              className="h-20 w-auto object-contain"
+            />
+          </div>
           <p className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.18em] text-[#8B6D38] uppercase">
             <Sparkles className="w-3 h-3" />
             <span>DEVI ATELIER ACCESS</span>
             <Sparkles className="w-3 h-3" />
           </p>
-          <h1 className="font-serif text-3xl font-medium">
-            {mode === "register" ? "Create Your Account" : "Welcome to DEVI"}
+          <h1 className="font-serif text-2xl sm:text-3xl font-medium text-[#231A15]">
+            {mode === "register" ? "Create Your Account" : "Sign In to Your Account"}
           </h1>
           <p className="text-xs text-[#6E6356]">
             {mode === "register"
