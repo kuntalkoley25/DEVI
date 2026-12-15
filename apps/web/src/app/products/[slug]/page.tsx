@@ -633,56 +633,18 @@ export default function ProductDetailPage() {
 
             {/* 3 Expandable Accordions matching Screenshot 5 & PRD §3.1 */}
             <div className="border-t border-[#E2D8C3] divide-y divide-[#E2D8C3]">
-              {/* Accordion 1: Product Specifications + Dynamic Price Breakdown */}
+              {/* Accordion 1: Product Specifications */}
               <div>
                 <button
                   type="button"
                   onClick={() => setOpenAccordion(openAccordion === 0 ? null : 0)}
                   className="w-full py-3.5 flex items-center justify-between text-[13.5px] font-medium text-[#1F1A14] cursor-pointer"
                 >
-                  <span>Product Specifications &amp; Dynamic Price Breakdown</span>
+                  <span>Product Specifications</span>
                   {openAccordion === 0 ? <Minus className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                 </button>
                 {openAccordion === 0 && (
-                  <div className="pb-4 space-y-3 text-xs text-[#4B4237]">
-                    <div className="bg-[#F6F1E6] border border-[#E6DEC8] rounded-lg p-3.5 space-y-1.5">
-                      <p className="font-semibold text-[#8B6D38] uppercase tracking-wider text-[11px]">
-                        Transparent Dynamic Price Breakdown
-                      </p>
-                      <div className="flex justify-between">
-                        <span>
-                          Alloy &amp; Plating ({p.netWeightG}g {product.purity} ×{" "}
-                          {formatINR(p.ratePerGram)}/g)
-                        </span>
-                        <span className="font-medium">{formatINR(p.metalValue)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>
-                          Craftsmanship &amp; Making (
-                          {p.makingChargeType === "percent"
-                            ? `${p.makingChargeValue}%`
-                            : "Flat Artisan"}
-                          )
-                        </span>
-                        <span className="font-medium">{formatINR(p.makingCharges)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Faux Stone &amp; Bead Setting</span>
-                        <span className="font-medium">{formatINR(p.stoneCharge)}</span>
-                      </div>
-                      <div className="flex justify-between border-t border-[#DFD4BC] pt-1.5 font-semibold text-[#1F1A14]">
-                        <span>Subtotal (Taxable Base)</span>
-                        <span>{formatINR(p.subtotal)}</span>
-                      </div>
-                      <div className="flex justify-between text-[#6E6356]">
-                        <span>
-                          Statutory GST ({settings.commerce.gstRatePercent}% HSN{" "}
-                          {settings.commerce.hsnCode})
-                        </span>
-                        <span>{formatINR(p.gstAmount)}</span>
-                      </div>
-                    </div>
-
+                  <div className="pb-4 space-y-2 text-xs text-[#4B4237]">
                     <div className="space-y-1">
                       <p>
                         <strong>SKU:</strong> {variant.sku} &nbsp;|&nbsp;{" "}
