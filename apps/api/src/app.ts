@@ -33,7 +33,8 @@ export function createApp() {
           allowedOrigins.includes(origin) ||
           origin === "http://localhost:3000" ||
           origin === "http://127.0.0.1:3000" ||
-          origin.endsWith(".vercel.app")
+          origin.endsWith(".vercel.app") ||
+          origin.endsWith(".workers.dev")
         ) {
           callback(null, true);
         } else {

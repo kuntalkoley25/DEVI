@@ -84,8 +84,11 @@ export function mapFirebaseAuthError(error: unknown): string {
       return "Google sign-in was cancelled. Please try again.";
     case "auth/popup-blocked":
       return "Pop-up was blocked by your browser. Please allow pop-ups and try again.";
-    case "auth/unauthorized-domain":
-      return "This domain is not yet authorized in Firebase Authentication settings.";
+    case "auth/unauthorized-domain": {
+      const host =
+        typeof window !== "undefined" ? window.location.hostname : "this domain";
+      return `Sign-in domain (${host}) is not authorized in Firebase Authentication. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
     case "auth/network-request-failed":
       return "Network error while contacting Firebase Authentication. Please check your connection.";
     default:

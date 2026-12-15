@@ -65,10 +65,18 @@ export async function apiFetch<T>(
 
   const contentType = res.headers.get("content-type") || "";
   if (!res.ok) {
-    const errBody = contentType.includes("application/json")
-      ? await res.json()
-      : { error: await res.text() };
-    throw new Error(errBody.error || `Request failed (${res.status})`);
+    if (contentType.includes("application/json")) {
+      const errBody = await res.json();
+      throw new Error(errBody.error || `Request failed (${res.status})`);
+    }
+    const rawText = await res.text();
+    const looksLikeHtml = /<!doctype html|<html/i.test(rawText);
+    if (looksLikeHtml) {
+      throw new Error(
+        `API endpoint unreachable (${res.status}). Please ensure the backend service is deployed and running.`
+      );
+    }
+    throw new Error(rawText.slice(0, 240) || `Request failed (${res.status})`);
   }
 
   if (contentType.includes("application/json")) {

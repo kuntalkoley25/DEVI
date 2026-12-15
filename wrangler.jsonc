@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "devi",
-  "main": "apps/web/.open-next/worker.js",
+  "main": "worker.ts",
   "compatibility_date": "2025-12-01",
   "compatibility_flags": [
     "nodejs_compat",
@@ -12,11 +12,23 @@
     "binding": "ASSETS"
   },
   "build": {
-    "command": "npm --workspace=apps/web run cf:build"
+    "command": "npm --workspace=apps/api run db:generate && npm --workspace=apps/web run cf:build"
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "devi-db",
+      "database_id": "3ffbc66b-af60-48a6-a3fb-059434f467ed"
+    }
+  ],
   "vars": {
-    "NEXT_PUBLIC_API_URL": "https://devi-api.kuntalkoley25.workers.dev",
-    "API_INTERNAL_URL": "https://devi-api.kuntalkoley25.workers.dev"
+    "FIREBASE_PROJECT_ID": "devi-jewellery-auth",
+    "NEXT_PUBLIC_FIREBASE_API_KEY": "AIzaSyB5BTIsw2j6T-mKkCYRNv64qB1_XbHatss",
+    "NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN": "devi-jewellery-auth.firebaseapp.com",
+    "NEXT_PUBLIC_FIREBASE_PROJECT_ID": "devi-jewellery-auth",
+    "NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET": "devi-jewellery-auth.firebasestorage.app",
+    "NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "309596095999",
+    "NEXT_PUBLIC_FIREBASE_APP_ID": "1:309596095999:web:85ad5af01ee4d2ea8dd3ca"
   },
   "observability": {
     "enabled": true
