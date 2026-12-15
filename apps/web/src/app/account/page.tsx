@@ -30,10 +30,12 @@ interface OrderRecord {
 }
 
 export default function AccountDashboardPage() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, firebaseUser, emailVerified, resendVerificationEmail } = useAuth();
   const router = useRouter();
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [bespokeOpen, setBespokeOpen] = useState(false);
+  const [verifySent, setVerifySent] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState("");
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -95,6 +97,50 @@ export default function AccountDashboardPage() {
                 Welcome back, {firstName}. Review your orders, appointments, and exclusive tier benefits.
               </p>
             </div>
+
+            {(firebaseUser && !emailVerified) || user.phone.startsWith("g-") ? (
+              <div className="devi-card p-4 bg-[#FDF9F0] border-[#D4B475]/50 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-[#4B4237] space-y-1">
+                  {firebaseUser && !emailVerified && (
+                    <p>
+                      <strong className="text-[#1F1A14]">Verify your email address:</strong>{" "}
+                      {verifyMsg ||
+                        "Click the Firebase verification link sent to your inbox to secure password recovery."}
+                    </p>
+                  )}
+                  {user.phone.startsWith("g-") && (
+                    <p>
+                      <strong className="text-[#1F1A14]">Complete your mobile profile:</strong>{" "}
+                      Add your 10-digit Indian mobile number in{" "}
+                      <Link href="/account/settings" className="font-semibold text-[#8B6D38] underline">
+                        Account Settings
+                      </Link>{" "}
+                      for delivery alerts.
+                    </p>
+                  )}
+                </div>
+                {firebaseUser && !emailVerified && (
+                  <button
+                    type="button"
+                    disabled={verifySent}
+                    onClick={async () => {
+                      try {
+                        await resendVerificationEmail();
+                        setVerifySent(true);
+                        setVerifyMsg("Verification email sent. Please check your inbox.");
+                      } catch (err) {
+                        setVerifyMsg(
+                          err instanceof Error ? err.message : "Could not send verification email."
+                        );
+                      }
+                    }}
+                    className="devi-gold-outline px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {verifySent ? "Verification Sent ✓" : "Resend Verification Email"}
+                  </button>
+                )}
+              </div>
+            ) : null}
 
             {/* 4 KPI Cards */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

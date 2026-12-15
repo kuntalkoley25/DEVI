@@ -1,0 +1,16 @@
+{
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "DEVI",
+        "supportEmail": "subhonehealthgroup@gmail.com",
+        "authorizedRedirectUris": [
+          "https://devi-jewellery-auth.firebaseapp.com/__/auth/handler",
+          "https://devi.kuntalkoley25.workers.dev/__/auth/handler",
+          "http://localhost:3000"
+        ]
+      }
+    }
+  }
+}

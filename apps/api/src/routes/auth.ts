@@ -11,6 +11,7 @@ import {
 } from "../utils/crypto";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
 import { rateLimit } from "../middleware/rateLimit";
+import { verifyFirebaseIdToken } from "../services/firebaseAuth";
 
 export const authRouter = Router();
 
@@ -44,6 +45,71 @@ const adminLoginSchema = z.object({
   identifier: z.string().min(4),
   password: z.string().min(4),
 });
+
+const firebaseAuthSchema = z.object({
+  idToken: z.string().min(20),
+  mode: z.enum(["signin", "register", "google"]).optional().default("signin"),
+  name: z.string().trim().min(2).max(100).optional(),
+  phone: z.string().trim().optional(),
+  password: z.string().min(6).optional(),
+});
+
+interface SessionUserRecord {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string;
+  role: string;
+  tier: string;
+  rewardPoints: number;
+  memberSince: number;
+  avatarUrl: string | null;
+  panNumberEnc: string | null;
+  panLast4: string | null;
+}
+
+function issueAuthSession(
+  res: Response,
+  user: SessionUserRecord,
+  statusCode = 200,
+  extra: Record<string, unknown> = {}
+) {
+  const payload = {
+    sub: user.id,
+    role: user.role as "customer" | "admin",
+    phone: user.phone,
+    name: user.name,
+  };
+
+  const accessToken = signAccessToken(payload);
+  const refreshToken = signRefreshToken(payload);
+
+  res.cookie("devi_refresh", refreshToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 30 * 24 * 60 * 60 * 1000,
+  });
+
+  return res.status(statusCode).json({
+    accessToken,
+    refreshToken,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      role: user.role,
+      tier: user.tier,
+      rewardPoints: user.rewardPoints,
+      memberSince: user.memberSince,
+      avatarUrl: user.avatarUrl,
+      panVerified: Boolean(user.panNumberEnc),
+      panLast4: user.panLast4,
+    },
+    ...extra,
+  });
+}
 
 function normalizeIdentifier(raw: string): {
   type: "phone" | "email";
@@ -91,10 +157,7 @@ authRouter.post(
       return;
     }
 
-    // In development/sandbox mode we allow fixed OTP 123456 while also storing a generated OTP hash
-    const otpCode = process.env.NODE_ENV === "production"
-      ? String(crypto.randomInt(100000, 999999))
-      : "123456";
+    const otpCode = String(crypto.randomInt(100000, 999999));
     const otpHash = await bcrypt.hash(otpCode, 8);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
@@ -111,7 +174,6 @@ authRouter.post(
       channel: type,
       identifier: value,
       expiresInSeconds: 600,
-      devOtpHint: process.env.NODE_ENV === "production" ? undefined : "123456",
     });
   }
 );
@@ -128,30 +190,6 @@ authRouter.post(
 
     const { type, value } = normalizeIdentifier(parsed.data.identifier);
     const otp = parsed.data.otp.trim();
-
-    const latestOtp = await prisma.otpSession.findFirst({
-      where: { identifier: value },
-      orderBy: { createdAt: "desc" },
-    });
-
-    const isDevBypass =
-      process.env.NODE_ENV !== "production" && otp === "123456";
-
-    if (!isDevBypass) {
-      if (!latestOtp || latestOtp.expiresAt < new Date()) {
-        res.status(401).json({ error: "OTP expired. Please request a new code." });
-        return;
-      }
-      const valid = await bcrypt.compare(otp, latestOtp.otpHash);
-      if (!valid) {
-        await prisma.otpSession.update({
-          where: { id: latestOtp.id },
-          data: { attempts: { increment: 1 } },
-        });
-        res.status(401).json({ error: "Incorrect OTP code." });
-        return;
-      }
-    }
 
     const user =
       type === "email"
@@ -172,39 +210,224 @@ authRouter.post(
       return;
     }
 
-    const payload = {
-      sub: user.id,
-      role: user.role as "customer" | "admin",
-      phone: user.phone,
-      name: user.name,
-    };
-
-    const accessToken = signAccessToken(payload);
-    const refreshToken = signRefreshToken(payload);
-
-    res.cookie("devi_refresh", refreshToken, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 30 * 24 * 60 * 60 * 1000,
+    const latestOtp = await prisma.otpSession.findFirst({
+      where: { identifier: value },
+      orderBy: { createdAt: "desc" },
     });
 
-    res.json({
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        tier: user.tier,
-        rewardPoints: user.rewardPoints,
-        memberSince: user.memberSince,
-        avatarUrl: user.avatarUrl,
-        panVerified: Boolean(user.panNumberEnc),
-        panLast4: user.panLast4,
+    if (!latestOtp || latestOtp.expiresAt < new Date()) {
+      res.status(401).json({ error: "OTP expired. Please request a new code." });
+      return;
+    }
+    const valid = await bcrypt.compare(otp, latestOtp.otpHash);
+    if (!valid) {
+      await prisma.otpSession.update({
+        where: { id: latestOtp.id },
+        data: { attempts: { increment: 1 } },
+      });
+      res.status(401).json({ error: "Incorrect OTP code." });
+      return;
+    }
+
+    issueAuthSession(res, user);
+  }
+);
+
+authRouter.post(
+  "/auth/firebase",
+  rateLimit("firebase-auth", 30, 60),
+  async (req: Request, res: Response) => {
+    const parsed = firebaseAuthSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ||
+          "Invalid Firebase authentication request.",
+      });
+      return;
+    }
+
+    let fbUser;
+    try {
+      fbUser = await verifyFirebaseIdToken(parsed.data.idToken);
+    } catch (err) {
+      res.status(401).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Invalid or expired Firebase token.",
+      });
+      return;
+    }
+
+    if (!fbUser.email) {
+      res.status(400).json({
+        error: "A valid email address from Firebase Authentication is required.",
+      });
+      return;
+    }
+
+    const mode = parsed.data.mode;
+    const normalizedEmail = fbUser.email;
+    const existingUser = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (mode === "register") {
+      if (existingUser) {
+        res.status(409).json({
+          error: "An account with this email already exists. Please sign in.",
+        });
+        return;
+      }
+
+      if (!parsed.data.name || parsed.data.name.trim().length < 2) {
+        res.status(400).json({ error: "Please enter your full name." });
+        return;
+      }
+
+      const rawPhone = parsed.data.phone || fbUser.phoneNumber || "";
+      const { value: normalizedPhone } = normalizeIdentifier(rawPhone);
+      if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
+        res.status(400).json({
+          error: "Enter a valid 10-digit Indian mobile number.",
+        });
+        return;
+      }
+
+      const existingPhone = await prisma.user.findUnique({
+        where: { phone: normalizedPhone },
+      });
+      if (existingPhone) {
+        res.status(409).json({
+          error:
+            "An account with this mobile number already exists. Please sign in.",
+        });
+        return;
+      }
+
+      const passwordSource =
+        parsed.data.password || crypto.randomBytes(24).toString("hex");
+      const passwordHash = await bcrypt.hash(passwordSource, 8);
+
+      const user = await prisma.user.create({
+        data: {
+          name: parsed.data.name.trim(),
+          phone: normalizedPhone,
+          email: normalizedEmail,
+          passwordHash,
+          role: "customer",
+          tier: "Silver Patron",
+          rewardPoints: 0,
+          memberSince: new Date().getFullYear(),
+          avatarUrl: fbUser.picture,
+        },
+      });
+
+      issueAuthSession(res, user, 201, {
+        firebaseUid: fbUser.uid,
+        emailVerified: fbUser.emailVerified,
+      });
+      return;
+    }
+
+    // mode === "signin" | "google"
+    if (existingUser) {
+      // Security anti-hijack guard:
+      // If an attacker registers an unverified Firebase password user for an existing DB email
+      // (such as an existing customer or admin), reject unless email is verified or existing bcrypt password matches.
+      if (!fbUser.emailVerified) {
+        if (!parsed.data.password) {
+          res.status(403).json({
+            error:
+              "Please verify your email address via the verification link in your inbox before signing in.",
+          });
+          return;
+        }
+        const passwordMatches = await bcrypt.compare(
+          parsed.data.password,
+          existingUser.passwordHash
+        );
+        if (!passwordMatches) {
+          res.status(401).json({
+            error: "Incorrect password or unverified account.",
+          });
+          return;
+        }
+      }
+
+      const updatedUser =
+        !existingUser.avatarUrl && fbUser.picture
+          ? await prisma.user.update({
+              where: { id: existingUser.id },
+              data: { avatarUrl: fbUser.picture },
+            })
+          : existingUser;
+
+      issueAuthSession(res, updatedUser, 200, {
+        firebaseUid: fbUser.uid,
+        emailVerified: fbUser.emailVerified,
+      });
+      return;
+    }
+
+    if (mode !== "google" || fbUser.signInProvider !== "google.com") {
+      res.status(404).json({
+        error:
+          "No account found with this email. Please create a new account first.",
+      });
+      return;
+    }
+
+    if (!fbUser.emailVerified) {
+      res.status(401).json({
+        error: "Google account email must be verified to sign in.",
+      });
+      return;
+    }
+
+    let finalPhone = `g-${fbUser.uid.slice(0, 14)}`;
+    if (parsed.data.phone) {
+      const { value: cleanedPhone } = normalizeIdentifier(parsed.data.phone);
+      if (/^[6-9]\d{9}$/.test(cleanedPhone)) {
+        const clash = await prisma.user.findUnique({
+          where: { phone: cleanedPhone },
+        });
+        if (!clash) {
+          finalPhone = cleanedPhone;
+        }
+      }
+    }
+
+    const displayName = (
+      parsed.data.name ||
+      fbUser.name ||
+      normalizedEmail.split("@")[0] ||
+      "DEVI Patron"
+    ).slice(0, 100);
+    const oauthPasswordHash = await bcrypt.hash(
+      crypto.randomBytes(24).toString("hex"),
+      8
+    );
+
+    const newGoogleUser = await prisma.user.create({
+      data: {
+        name: displayName,
+        phone: finalPhone,
+        email: normalizedEmail,
+        passwordHash: oauthPasswordHash,
+        role: "customer",
+        tier: "Silver Patron",
+        rewardPoints: 0,
+        memberSince: new Date().getFullYear(),
+        avatarUrl: fbUser.picture,
       },
+    });
+
+    issueAuthSession(res, newGoogleUser, 201, {
+      firebaseUid: fbUser.uid,
+      emailVerified: fbUser.emailVerified,
+      isNewGoogleUser: true,
     });
   }
 );
@@ -269,40 +492,7 @@ authRouter.post(
       },
     });
 
-    const payload = {
-      sub: user.id,
-      role: "customer" as const,
-      phone: user.phone,
-      name: user.name,
-    };
-
-    const accessToken = signAccessToken(payload);
-    const refreshToken = signRefreshToken(payload);
-
-    res.cookie("devi_refresh", refreshToken, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-    });
-
-    res.status(201).json({
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        tier: user.tier,
-        rewardPoints: user.rewardPoints,
-        memberSince: user.memberSince,
-        avatarUrl: user.avatarUrl,
-        panVerified: false,
-        panLast4: null,
-      },
-    });
+    issueAuthSession(res, user, 201);
   }
 );
 
@@ -338,39 +528,8 @@ authRouter.post(
       return;
     }
 
-    const payload = {
-      sub: user.id,
-      role: user.role as "customer" | "admin",
-      phone: user.phone,
-      name: user.name,
-    };
-
-    const accessToken = signAccessToken(payload);
-    const refreshToken = signRefreshToken(payload);
-
-    res.cookie("devi_refresh", refreshToken, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-    });
-
-    res.json({
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        tier: user.tier,
-        rewardPoints: user.rewardPoints,
-        memberSince: user.memberSince,
-        avatarUrl: user.avatarUrl,
-        panVerified: Boolean(user.panNumberEnc),
-        panLast4: user.panLast4,
-      },
+    issueAuthSession(res, user, 200, {
+      firebaseSyncEmail: user.email || null,
     });
   }
 );
@@ -405,206 +564,7 @@ authRouter.post(
       return;
     }
 
-    const payload = {
-      sub: user.id,
-      role: "admin" as const,
-      phone: user.phone,
-      name: user.name,
-    };
-
-    const accessToken = signAccessToken(payload);
-    const refreshToken = signRefreshToken(payload);
-
-    res.cookie("devi_refresh", refreshToken, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-    });
-
-    res.json({
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        tier: user.tier,
-        rewardPoints: user.rewardPoints,
-        memberSince: user.memberSince,
-        avatarUrl: user.avatarUrl,
-        panVerified: Boolean(user.panNumberEnc),
-        panLast4: user.panLast4,
-      },
-    });
-  }
-);
-
-authRouter.post(
-  "/auth/register",
-  rateLimit("register", 20, 60),
-  async (req: Request, res: Response) => {
-    const parsed = registerSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        error: parsed.error.issues[0]?.message || "Invalid registration details.",
-      });
-      return;
-    }
-
-    const { value: normalizedPhone } = normalizeIdentifier(parsed.data.phone);
-    if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
-      res.status(400).json({
-        error: "Enter a valid 10-digit Indian mobile number.",
-      });
-      return;
-    }
-
-    const normalizedEmail = parsed.data.email?.trim()
-      ? parsed.data.email.trim().toLowerCase()
-      : null;
-
-    const existingPhone = await prisma.user.findUnique({
-      where: { phone: normalizedPhone },
-    });
-    if (existingPhone) {
-      res.status(409).json({
-        error: "An account with this mobile number already exists. Please sign in.",
-      });
-      return;
-    }
-
-    if (normalizedEmail) {
-      const existingEmail = await prisma.user.findUnique({
-        where: { email: normalizedEmail },
-      });
-      if (existingEmail) {
-        res.status(409).json({
-          error: "An account with this email already exists. Please sign in.",
-        });
-        return;
-      }
-    }
-
-    const passwordHash = await bcrypt.hash(parsed.data.password, 8);
-    const user = await prisma.user.create({
-      data: {
-        name: parsed.data.name.trim(),
-        phone: normalizedPhone,
-        email: normalizedEmail,
-        passwordHash,
-        role: "customer",
-        tier: "Silver Patron",
-        rewardPoints: 0,
-        memberSince: new Date().getFullYear(),
-      },
-    });
-
-    const payload = {
-      sub: user.id,
-      role: "customer" as const,
-      phone: user.phone,
-      name: user.name,
-    };
-
-    const accessToken = signAccessToken(payload);
-    const refreshToken = signRefreshToken(payload);
-
-    res.cookie("devi_refresh", refreshToken, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-    });
-
-    res.status(201).json({
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        tier: user.tier,
-        rewardPoints: user.rewardPoints,
-        memberSince: user.memberSince,
-        avatarUrl: user.avatarUrl,
-        panVerified: false,
-        panLast4: null,
-      },
-    });
-  }
-);
-
-authRouter.post(
-  "/auth/login",
-  rateLimit("customer-login", 30, 60),
-  async (req: Request, res: Response) => {
-    const parsed = customerLoginSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: "Please enter your mobile/email and password." });
-      return;
-    }
-
-    const { type, value } = normalizeIdentifier(parsed.data.identifier);
-    const user =
-      type === "email"
-        ? await prisma.user.findUnique({ where: { email: value } })
-        : await prisma.user.findUnique({ where: { phone: value } });
-
-    if (!user) {
-      res.status(404).json({
-        error: "No account found with this mobile number or email. Please create a new account first.",
-      });
-      return;
-    }
-
-    const passwordValid = await bcrypt.compare(
-      parsed.data.password,
-      user.passwordHash
-    );
-    if (!passwordValid) {
-      res.status(401).json({ error: "Incorrect password." });
-      return;
-    }
-
-    const payload = {
-      sub: user.id,
-      role: user.role as "customer" | "admin",
-      phone: user.phone,
-      name: user.name,
-    };
-
-    const accessToken = signAccessToken(payload);
-    const refreshToken = signRefreshToken(payload);
-
-    res.cookie("devi_refresh", refreshToken, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-    });
-
-    res.json({
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        tier: user.tier,
-        rewardPoints: user.rewardPoints,
-        memberSince: user.memberSince,
-        avatarUrl: user.avatarUrl,
-        panVerified: Boolean(user.panNumberEnc),
-        panLast4: user.panLast4,
-      },
-    });
+    issueAuthSession(res, user);
   }
 );
 
@@ -715,6 +675,7 @@ authRouter.patch(
     const schema = z.object({
       name: z.string().min(2).max(100).optional(),
       email: z.string().email().optional(),
+      phone: z.string().min(10).max(15).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -722,11 +683,27 @@ authRouter.patch(
       return;
     }
 
+    let normalizedPhoneUpdate: string | undefined;
+    if (parsed.data.phone) {
+      const { value: cleaned } = normalizeIdentifier(parsed.data.phone);
+      if (!/^[6-9]\d{9}$/.test(cleaned)) {
+        res.status(400).json({ error: "Enter a valid 10-digit Indian mobile number." });
+        return;
+      }
+      const existing = await prisma.user.findUnique({ where: { phone: cleaned } });
+      if (existing && existing.id !== req.user!.sub) {
+        res.status(409).json({ error: "This mobile number is already linked to another account." });
+        return;
+      }
+      normalizedPhoneUpdate = cleaned;
+    }
+
     const updated = await prisma.user.update({
       where: { id: req.user!.sub },
       data: {
         ...(parsed.data.name ? { name: parsed.data.name } : {}),
         ...(parsed.data.email ? { email: parsed.data.email.toLowerCase() } : {}),
+        ...(normalizedPhoneUpdate ? { phone: normalizedPhoneUpdate } : {}),
       },
     });
 

@@ -15,7 +15,8 @@
   ],
   "vars": {
     "NODE_ENV": "production",
-    "WEB_ORIGIN": "https://devi.kuntalkoley25.workers.dev"
+    "WEB_ORIGIN": "https://devi.kuntalkoley25.workers.dev",
+    "FIREBASE_PROJECT_ID": "devi-jewellery-auth"
   },
   "observability": {
     "enabled": true

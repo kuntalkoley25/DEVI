@@ -21,7 +21,14 @@ beforeAll(async () => {
       email: "test.customer@example.com",
       password: "TestPassword123",
     });
-  customerToken = custReg.body.accessToken;
+  if (custReg.body.accessToken) {
+    customerToken = custReg.body.accessToken;
+  } else {
+    const custLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ identifier: "9876543297", password: "TestPassword123" });
+    customerToken = custLogin.body.accessToken;
+  }
 
   const adminLogin = await request(app)
     .post("/api/v1/auth/admin-login")
@@ -147,8 +154,20 @@ describe("DEVI Jewelry Shared API & PRD Integrity", () => {
         password: "TesterPassword2",
       });
 
-    const tok1 = testUserRes.body.accessToken;
-    const tok2 = testUser2Res.body.accessToken;
+    const tok1 =
+      testUserRes.body.accessToken ||
+      (
+        await request(app)
+          .post("/api/v1/auth/login")
+          .send({ identifier: "9876543299", password: "TesterPassword1" })
+      ).body.accessToken;
+    const tok2 =
+      testUser2Res.body.accessToken ||
+      (
+        await request(app)
+          .post("/api/v1/auth/login")
+          .send({ identifier: "9876543298", password: "TesterPassword2" })
+      ).body.accessToken;
 
     await request(app)
       .patch(`/api/v1/admin/variants/${lowStockVariantId}/stock`)
@@ -326,6 +345,21 @@ describe("DEVI Jewelry Shared API & PRD Integrity", () => {
     expect(res.status).toBe(200);
     expect(res.body.serviceable).toBe(true);
     expect(res.body.city).toBe("New Delhi");
+  });
+
+  it("rejects malformed or forged Firebase ID tokens on /auth/firebase", async () => {
+    const emptyRes = await request(app)
+      .post("/api/v1/auth/firebase")
+      .send({ idToken: "short" });
+    expect(emptyRes.status).toBe(400);
+
+    const malformedRes = await request(app)
+      .post("/api/v1/auth/firebase")
+      .send({
+        idToken: "forged.token.payload.with.enough.length.to.hit.verifier",
+        mode: "signin",
+      });
+    expect(malformedRes.status).toBe(401);
   });
 });
 

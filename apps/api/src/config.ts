@@ -21,4 +21,5 @@ export const config = {
   redisUrl: process.env.REDIS_URL || "",
   apiPublicUrl: process.env.API_PUBLIC_URL || "http://localhost:4000",
   webOrigin: process.env.WEB_ORIGIN || "http://localhost:3000",
+  firebaseProjectId: process.env.FIREBASE_PROJECT_ID || "devi-jewellery-auth",
 };

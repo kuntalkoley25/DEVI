@@ -16,7 +16,13 @@
   },
   "vars": {
     "NEXT_PUBLIC_API_URL": "https://devi-api.kuntalkoley25.workers.dev",
-    "API_INTERNAL_URL": "https://devi-api.kuntalkoley25.workers.dev"
+    "API_INTERNAL_URL": "https://devi-api.kuntalkoley25.workers.dev",
+    "NEXT_PUBLIC_FIREBASE_API_KEY": "AIzaSyB5BTIsw2j6T-mKkCYRNv64qB1_XbHatss",
+    "NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN": "devi-jewellery-auth.firebaseapp.com",
+    "NEXT_PUBLIC_FIREBASE_PROJECT_ID": "devi-jewellery-auth",
+    "NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET": "devi-jewellery-auth.firebasestorage.app",
+    "NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "309596095999",
+    "NEXT_PUBLIC_FIREBASE_APP_ID": "1:309596095999:web:85ad5af01ee4d2ea8dd3ca"
   },
   "observability": {
     "enabled": true
