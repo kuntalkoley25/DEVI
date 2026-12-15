@@ -7,6 +7,9 @@
     "nodejs_compat",
     "global_fetch_strictly_public"
   ],
+  "alias": {
+    "iconv-lite": "./apps/api/src/shims/iconv-lite.ts"
+  },
   "assets": {
     "directory": "apps/web/.open-next/assets",
     "binding": "ASSETS"
