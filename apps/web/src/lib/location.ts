@@ -68,6 +68,21 @@ export function haversineKm(
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+export function formatLocationLabel(
+  loc: Pick<DetectedLocation, "label" | "postcode" | "fullAddress">
+): string {
+  const base = loc.label?.trim() || "";
+  let pin = loc.postcode?.trim() || "";
+  if (!pin && loc.fullAddress) {
+    const match = loc.fullAddress.match(/\b\d{6}\b/);
+    if (match) pin = match[0];
+  }
+  if (!pin) return base;
+  if (!base) return pin;
+  if (base.includes(pin)) return base;
+  return `${base}, ${pin}`;
+}
+
 export function loadSavedLocation(): DetectedLocation | null {
   if (typeof window === "undefined") return null;
   try {
@@ -79,7 +94,10 @@ export function loadSavedLocation(): DetectedLocation | null {
       typeof parsed?.longitude === "number" &&
       typeof parsed?.label === "string"
     ) {
-      return parsed;
+      return {
+        ...parsed,
+        label: formatLocationLabel(parsed),
+      };
     }
     return null;
   } catch {
@@ -170,18 +188,23 @@ export async function detectExactLocation(): Promise<DetectedLocation> {
         addr.road;
       city = addr.city || addr.town || addr.village || addr.county || addr.state_district;
       state = addr.state;
-      postcode = addr.postcode;
-
-      const labelParts = [area, city || state].filter(Boolean);
-      if (labelParts.length > 0) {
-        label = labelParts.slice(0, 2).join(", ");
-      } else if (postcode) {
-        label = postcode;
-      }
+      postcode =
+        addr.postcode?.trim() ||
+        data.display_name?.match(/\b\d{6}\b/)?.[0] ||
+        undefined;
 
       if (data.display_name) {
         fullAddress = data.display_name;
       }
+
+      const labelParts = [area, city || state].filter(Boolean);
+      const baseLabel =
+        labelParts.length > 0 ? labelParts.slice(0, 2).join(", ") : coordText;
+      label = formatLocationLabel({
+        label: baseLabel,
+        postcode,
+        fullAddress,
+      });
     }
   } catch {
     // Graceful fallback to GPS coordinates if reverse geocoding is unavailable

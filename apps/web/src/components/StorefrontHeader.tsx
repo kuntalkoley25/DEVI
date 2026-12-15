@@ -22,6 +22,7 @@ import { useStoreSettings } from "@/context/StoreSettingsContext";
 import {
   DetectedLocation,
   detectExactLocation,
+  formatLocationLabel,
   loadSavedLocation,
 } from "@/lib/location";
 
@@ -88,7 +89,7 @@ export function StorefrontHeader({
                   detectedLocation?.fullAddress ||
                   "Detect your exact location"
                 }
-                className="hidden md:inline-flex items-center gap-1 hover:text-[#8B6D38] transition-colors cursor-pointer max-w-[260px]"
+                className="hidden md:inline-flex items-center gap-1 hover:text-[#8B6D38] transition-colors cursor-pointer max-w-[300px]"
               >
                 {locating ? (
                   <Loader2 className="w-3.5 h-3.5 text-[#9A7B3E] animate-spin shrink-0" />
@@ -100,7 +101,9 @@ export function StorefrontHeader({
                     ? "Detecting location..."
                     : locationError
                       ? "Location unavailable"
-                      : detectedLocation?.label || "Atelier Locator"}
+                      : detectedLocation
+                        ? formatLocationLabel(detectedLocation)
+                        : "Atelier Locator"}
                 </span>
               </button>
             )}
@@ -301,7 +304,9 @@ export function StorefrontHeader({
                     ? "Detecting location..."
                     : locationError
                       ? "Location unavailable (tap to retry)"
-                      : detectedLocation?.label || "Atelier Locator (Detect Location)"}
+                      : detectedLocation
+                        ? formatLocationLabel(detectedLocation)
+                        : "Atelier Locator (Detect Location)"}
                 </span>
               </button>
             )}
