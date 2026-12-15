@@ -2,7 +2,7 @@
 
 import React, { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ShieldCheck, Sparkles, ArrowRight, UserPlus, Eye, EyeOff } from "lucide-react";
+import { Sparkles, ArrowRight, UserPlus, Eye, EyeOff } from "lucide-react";
 import { StorefrontHeader } from "@/components/StorefrontHeader";
 import { StorefrontFooter } from "@/components/StorefrontFooter";
 import { apiFetch } from "@/lib/api";
@@ -323,11 +323,6 @@ function LoginFormContent() {
                 New user? Create Account →
               </button>
             </div>
-
-            <p className="text-[11px] text-[#6E6356] flex items-center justify-center gap-1.5 pt-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#8B6D38]" />
-              <span>15-min JWT + HTTP-Only Refresh Token Rotation</span>
-            </p>
           </div>
         ) : (
           <form onSubmit={handleRegister} className="space-y-3.5">
