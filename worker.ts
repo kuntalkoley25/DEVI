@@ -5,9 +5,28 @@ import { setWorkerDb } from "./apps/api/src/db";
 import openNextWorker from "./apps/web/.open-next/worker.js";
 
 const API_PORT = 8787;
-const apiApp = createApp();
-apiApp.listen(API_PORT);
-const apiHandler = httpServerHandler({ port: API_PORT });
+let cachedApiHandler: ReturnType<typeof httpServerHandler> | null = null;
+
+function ensureApiHandler(env: Record<string, unknown>) {
+  if (env.DB) {
+    setWorkerDb(env.DB);
+  }
+  process.env.CLOUDFLARE_WORKER = "1";
+  if (!process.env.NODE_ENV) {
+    process.env.NODE_ENV = "production";
+  }
+  for (const [key, val] of Object.entries(env)) {
+    if (typeof val === "string" && !process.env[key]) {
+      process.env[key] = val;
+    }
+  }
+  if (!cachedApiHandler) {
+    const apiApp = createApp();
+    apiApp.listen(API_PORT);
+    cachedApiHandler = httpServerHandler({ port: API_PORT });
+  }
+  return cachedApiHandler;
+}
 
 export default {
   async fetch(
@@ -17,16 +36,13 @@ export default {
   ): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname.startsWith("/api/v1/") || url.pathname === "/health") {
-      if (env.DB) {
-        setWorkerDb(env.DB);
-      }
-      for (const [key, val] of Object.entries(env)) {
-        if (typeof val === "string" && !process.env[key]) {
-          process.env[key] = val;
-        }
-      }
-      return apiHandler.fetch(request, env, ctx);
+    if (
+      url.pathname.startsWith("/api/v1/") ||
+      url.pathname === "/api/v1" ||
+      url.pathname === "/health"
+    ) {
+      const handler = ensureApiHandler(env);
+      return handler.fetch(request, env, ctx);
     }
 
     return openNextWorker.fetch(request, env, ctx);

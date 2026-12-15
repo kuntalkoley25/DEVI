@@ -215,6 +215,11 @@ describe("DEVI Jewelry Shared API & PRD Integrity", () => {
 
   it("verifies Razorpay webhook HMAC-SHA256 signature and streams GST Tax Invoice PDF", async () => {
     await request(app)
+      .patch(`/api/v1/admin/variants/${adoraVariantId}/stock`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ stockQty: 5 });
+
+    await request(app)
       .post("/api/v1/cart/items")
       .set("Authorization", `Bearer ${customerToken}`)
       .send({ variantId: adoraVariantId, quantity: 1 });

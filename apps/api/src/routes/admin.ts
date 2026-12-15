@@ -325,6 +325,11 @@ adminRouter.post(
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "upload";
     const safeName = `${baseName}-${Date.now()}.${ext}`;
+    if (process.env.CLOUDFLARE_WORKER === "1") {
+      // Workers isolate filesystem is transient per request; store inline data URL in D1
+      res.status(201).json({ url: parsed.data.dataUrl.trim() });
+      return;
+    }
     try {
       const imagesDir = path.resolve(__dirname, "../../public/images");
       await fs.mkdir(imagesDir, { recursive: true });

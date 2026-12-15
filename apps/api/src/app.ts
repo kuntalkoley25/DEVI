@@ -4,6 +4,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import path from "path";
 import { config } from "./config";
+import { prisma } from "./db";
 import { authRouter } from "./routes/auth";
 import { catalogRouter } from "./routes/catalog";
 import { cartRouter } from "./routes/cart";
@@ -54,13 +55,30 @@ export function createApp() {
     express.static(path.resolve(__dirname, "../public/images"))
   );
 
-  app.get("/health", (_req, res) => {
-    res.json({
-      status: "ok",
-      service: "devi-jewelry-api",
-      timestamp: new Date().toISOString(),
-    });
-  });
+  const healthHandler = async (_req: express.Request, res: express.Response) => {
+    try {
+      const categoriesCount = await prisma.category.count();
+      res.json({
+        status: "ok",
+        service: "devi-jewelry-api",
+        database: "connected",
+        runtime: process.env.CLOUDFLARE_WORKER ? "cloudflare-workers-d1" : "node",
+        categoriesCount,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(503).json({
+        status: "error",
+        service: "devi-jewelry-api",
+        database: "disconnected",
+        error: err instanceof Error ? err.message : "Database check failed",
+        timestamp: new Date().toISOString(),
+      });
+    }
+  };
+
+  app.get("/health", healthHandler);
+  app.get("/api/v1/health", healthHandler);
 
   app.use("/api/v1", authRouter);
   app.use("/api/v1", catalogRouter);

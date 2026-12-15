@@ -25,6 +25,8 @@
     }
   ],
   "vars": {
+    "API_PUBLIC_URL": "https://devi.kuntalkoley25.workers.dev",
+    "WEB_ORIGIN": "https://devi.kuntalkoley25.workers.dev",
     "FIREBASE_PROJECT_ID": "devi-jewellery-auth",
     "NEXT_PUBLIC_FIREBASE_API_KEY": "AIzaSyB5BTIsw2j6T-mKkCYRNv64qB1_XbHatss",
     "NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN": "devi-jewellery-auth.firebaseapp.com",
