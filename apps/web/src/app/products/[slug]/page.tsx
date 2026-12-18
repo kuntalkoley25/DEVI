@@ -26,7 +26,6 @@ import {
 } from "lucide-react";
 import { StorefrontHeader } from "@/components/StorefrontHeader";
 import { StorefrontFooter } from "@/components/StorefrontFooter";
-import { BespokeModal } from "@/components/BespokeModal";
 import { apiFetch, formatINR } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useStoreSettings } from "@/context/StoreSettingsContext";
@@ -93,7 +92,6 @@ export default function ProductDetailPage() {
   const [spinOpen, setSpinOpen] = useState(false);
   const [spinAngle, setSpinAngle] = useState(0);
   const [galleryPaused, setGalleryPaused] = useState(false);
-  const [bespokeOpen, setBespokeOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addedBanner, setAddedBanner] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
@@ -103,11 +101,14 @@ export default function ProductDetailPage() {
   const [serviceInfo, setServiceInfo] = useState<{
     pincode: string;
     serviceable: boolean;
+    codAvailable?: boolean;
     panIndia?: boolean;
     city: string;
     state: string;
     courierName: string;
+    estimatedDays?: number;
     estimatedDeliveryDate: string;
+    reason?: string;
   } | null>(null);
   const [pinError, setPinError] = useState("");
 
@@ -121,15 +122,21 @@ export default function ProductDetailPage() {
     setPinError("");
     setCheckingPin(true);
     try {
+      const weightParam = Math.max(150, Math.round(variant?.pricing?.grossWeightG || 150));
       const res = await apiFetch<{
         pincode: string;
         serviceable: boolean;
+        codAvailable: boolean;
         panIndia?: boolean;
         city: string;
         state: string;
         courierName: string;
+        estimatedDays?: number;
         estimatedDeliveryDate: string;
-      }>(`/shipping/serviceability?pincode=${encodeURIComponent(clean)}`);
+        reason?: string;
+      }>(
+        `/shipping/serviceability?pincode=${encodeURIComponent(clean)}&weight=${weightParam}`
+      );
       setServiceInfo(res);
     } catch (err) {
       setServiceInfo(null);
@@ -261,7 +268,7 @@ export default function ProductDetailPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F0]">
-      <StorefrontHeader onOpenBespoke={() => setBespokeOpen(true)} />
+      <StorefrontHeader />
 
       <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-7">
         {/* Breadcrumb */}
@@ -462,14 +469,6 @@ export default function ProductDetailPage() {
 
               <button
                 type="button"
-                onClick={() => setBespokeOpen(true)}
-                className="w-full bg-white border border-[#D4C3A3] hover:border-[#9A7B3E] text-[#1F1A14] py-2.5 rounded-lg text-[13.5px] font-medium transition-colors cursor-pointer"
-              >
-                Bespoke Bridal Inquiry / Customization
-              </button>
-
-              <button
-                type="button"
                 onClick={handleToggleWishlist}
                 className="w-full inline-flex items-center justify-center gap-2 py-2 text-[13px] text-[#3A3127] hover:text-[#8B6D38] cursor-pointer"
               >
@@ -577,15 +576,15 @@ export default function ProductDetailPage() {
               </div>
             </div>
 
-            {/* Always-Visible Pan-India PIN Code Availability Checker */}
+            {/* Always-Visible Pan-India PIN Code & COD Checker */}
             <div className="rounded-xl bg-[#F6F1E6] border border-[#E6DEC8] p-4 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1F1A14]">
                   <MapPin className="w-4 h-4 text-[#8B6D38] shrink-0" />
-                  <span>Check Delivery &amp; Availability</span>
+                  <span>Check Delivery &amp; COD</span>
                 </div>
                 <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white border border-[#DED4BE] text-[#8B6D38]">
-                  Pan India Delivery
+                  Pan India Insured Shipping
                 </span>
               </div>
 
@@ -596,7 +595,7 @@ export default function ProductDetailPage() {
                   maxLength={6}
                   value={pincode}
                   onChange={(e) => setPincode(e.target.value.replace(/\D/g, ""))}
-                  placeholder="Enter 6-digit PIN code (e.g. 712201)"
+                  placeholder="Enter 6-digit PIN code (e.g. 700001)"
                   aria-label="Enter 6-digit Indian PIN code"
                   className="flex-1 min-w-0 bg-white border border-[#DED4BE] rounded-lg px-3 py-2 text-xs text-[#1F1A14] focus:outline-none focus:border-[#B59149]"
                 />
@@ -612,20 +611,41 @@ export default function ProductDetailPage() {
 
               {pinError && <p className="text-xs text-red-700">{pinError}</p>}
 
+              {serviceInfo && !serviceInfo.serviceable && (
+                <div className="bg-red-50 border border-red-200 text-red-800 px-3 py-2.5 rounded-lg text-xs">
+                  <p className="font-semibold">
+                    Not serviceable for PIN {serviceInfo.pincode}
+                  </p>
+                  {serviceInfo.reason && (
+                    <p className="text-[11px] mt-0.5">{serviceInfo.reason}</p>
+                  )}
+                </div>
+              )}
+
               {serviceInfo && serviceInfo.serviceable && (
-                <div className="bg-[#E6F3EA] border border-[#B8DEC5] text-[#216B42] px-3 py-2.5 rounded-lg text-xs space-y-1">
+                <div
+                  className={`border px-3 py-2.5 rounded-lg text-xs space-y-1 ${
+                    serviceInfo.codAvailable
+                      ? "bg-[#E6F3EA] border-[#B8DEC5] text-[#216B42]"
+                      : "bg-[#FAF2E1] border-[#E6D4AC] text-[#6E521C]"
+                  }`}
+                >
                   <div className="flex items-center gap-1.5 font-semibold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>
-                      {variant.stockQty > 0
-                        ? `Available for Delivery to ${serviceInfo.city}, ${serviceInfo.state} (${serviceInfo.pincode})`
-                        : `Deliverable to ${serviceInfo.city}, ${serviceInfo.state} (${serviceInfo.pincode}) — Currently Out of Stock`}
+                      Expected delivery by{" "}
+                      <strong>{serviceInfo.estimatedDeliveryDate}</strong> ·{" "}
+                      {serviceInfo.codAvailable ? "COD Available" : "Prepaid Only"}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#216B42]/90 pl-5.5">
-                    Free Pan-India delivery by{" "}
-                    <strong>{serviceInfo.estimatedDeliveryDate}</strong> via{" "}
-                    {serviceInfo.courierName}.
+                  <p className="text-[11px] opacity-90 pl-5.5">
+                    {serviceInfo.city}
+                    {serviceInfo.state ? `, ${serviceInfo.state}` : ""} ({serviceInfo.pincode}) via{" "}
+                    {serviceInfo.courierName}
+                    {!serviceInfo.codAvailable
+                      ? " — Cash on Delivery unavailable at this PIN."
+                      : ""}
+                    {variant.stockQty <= 0 ? " — Currently Out of Stock" : ""}
                   </p>
                 </div>
               )}
@@ -834,12 +854,6 @@ export default function ProductDetailPage() {
       )}
 
       <StorefrontFooter />
-      <BespokeModal
-        open={bespokeOpen}
-        onClose={() => setBespokeOpen(false)}
-        productId={product.id}
-        productName={product.name}
-      />
     </div>
   );
 }

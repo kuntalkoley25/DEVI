@@ -10,22 +10,12 @@ import {
 } from "firebase/auth";
 
 const firebaseConfig = {
-  apiKey:
-    process.env.NEXT_PUBLIC_FIREBASE_API_KEY ||
-    "AIzaSyB5BTIsw2j6T-mKkCYRNv64qB1_XbHatss",
-  authDomain:
-    process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ||
-    "devi-jewellery-auth.firebaseapp.com",
-  projectId:
-    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "devi-jewellery-auth",
-  storageBucket:
-    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
-    "devi-jewellery-auth.firebasestorage.app",
-  messagingSenderId:
-    process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || "309596095999",
-  appId:
-    process.env.NEXT_PUBLIC_FIREBASE_APP_ID ||
-    "1:309596095999:web:85ad5af01ee4d2ea8dd3ca",
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "",
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "",
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "",
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || "",
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || "",
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "",
 };
 
 let cachedApp: FirebaseApp | null = null;
@@ -33,6 +23,11 @@ let cachedAuth: Auth | null = null;
 
 export function getFirebaseApp(): FirebaseApp {
   if (!cachedApp) {
+    if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
+      throw new Error(
+        "Firebase client configuration is missing. Set NEXT_PUBLIC_FIREBASE_* environment variables."
+      );
+    }
     cachedApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   }
   return cachedApp;

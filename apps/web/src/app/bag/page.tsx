@@ -42,6 +42,7 @@ interface CartResponse {
   items: CartItemRow[];
   summary: {
     itemCount: number;
+    totalWeightGrams?: number;
     subtotal: number;
     shippingAmount: number;
     gstAmount: number;
@@ -79,16 +80,32 @@ export default function BagCheckoutPage() {
     pincode: "",
   });
   const [pinStatus, setPinStatus] = useState<string>("");
+  const [missingLandmarkInput, setMissingLandmarkInput] = useState("");
   const [panInput, setPanInput] = useState("");
   const [checkoutError, setCheckoutError] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<"PREPAID" | "COD">("PREPAID");
+  const [shippingQuote, setShippingQuote] = useState<{
+    serviceable: boolean;
+    codAvailable: boolean;
+    courierName: string;
+    estimatedDays: number;
+    estimatedDeliveryDate: string;
+    freightCharge: number;
+    shippingCharge: number;
+    codFee: number;
+    freeShippingApplied: boolean;
+    freeShippingThreshold: number;
+  } | null>(null);
+  const [calculatingRates, setCalculatingRates] = useState(false);
 
   // Step 3: Payment Modal
   const [rzpOpen, setRzpOpen] = useState(false);
   const [pendingOrder, setPendingOrder] = useState<{
     orderId: string;
     orderNumber: string;
-    razorpayOrderId: string;
+    razorpayOrderId?: string;
     amount: number;
+    paymentMethod?: string;
   } | null>(null);
 
   const loadCart = useCallback(async () => {
@@ -151,22 +168,97 @@ export default function BagCheckoutPage() {
     setActivePromo(promoInput.trim().toUpperCase());
   };
 
+  const activeCheckoutPincode = (() => {
+    const hasSavedAddresses = Boolean(user?.addresses && user.addresses.length > 0);
+    const usingNewAddressForm = newAddressMode || !hasSavedAddresses;
+    if (usingNewAddressForm) return addrForm.pincode.trim();
+    const sel = user?.addresses.find((a) => a.id === selectedAddressId) || user?.addresses[0];
+    return (sel?.pincode || "").trim();
+  })();
+
+  const recalculateShippingRates = useCallback(
+    async (pincode: string, method: "PREPAID" | "COD", subtotal: number, weightGrams: number) => {
+      if (!/^[1-9][0-9]{5}$/.test(pincode)) {
+        setShippingQuote(null);
+        return;
+      }
+      setCalculatingRates(true);
+      try {
+        const res = await apiFetch<{
+          serviceable: boolean;
+          codAvailable: boolean;
+          courierName: string;
+          estimatedDays: number;
+          estimatedDeliveryDate: string;
+          freightCharge: number;
+          shippingCharge: number;
+          codFee: number;
+          freeShippingApplied: boolean;
+          freeShippingThreshold: number;
+        }>("/shipping/calculate-rates", {
+          method: "POST",
+          body: JSON.stringify({
+            pincode,
+            weightGrams: Math.max(150, weightGrams || 150),
+            subtotal,
+            paymentMethod: method,
+          }),
+        });
+        setShippingQuote(res);
+        if (method === "COD" && res.serviceable && !res.codAvailable) {
+          setPaymentMethod("PREPAID");
+          setPinStatus(
+            `PIN ${pincode} is Prepaid-Only (Cash on Delivery unavailable) · Est. delivery ${res.estimatedDeliveryDate}`
+          );
+        } else if (res.serviceable) {
+          setPinStatus(
+            `Serviceable (${pincode}) • Est. delivery ${res.estimatedDeliveryDate} via ${res.courierName}${res.codAvailable ? " • COD Available" : " • Prepaid Only"}`
+          );
+        } else {
+          setPinStatus(`Delivery unavailable to PIN ${pincode}.`);
+        }
+      } catch (err) {
+        setPinStatus(err instanceof Error ? err.message : "Could not calculate courier rates.");
+      } finally {
+        setCalculatingRates(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!cart || cart.items.length === 0) return;
+    if (/^[1-9][0-9]{5}$/.test(activeCheckoutPincode)) {
+      void recalculateShippingRates(
+        activeCheckoutPincode,
+        paymentMethod,
+        cart.summary.subtotal,
+        cart.summary.totalWeightGrams || 150
+      );
+    } else {
+      setShippingQuote(null);
+    }
+  }, [
+    activeCheckoutPincode,
+    paymentMethod,
+    cart?.summary.subtotal,
+    cart?.summary.totalWeightGrams,
+    cart,
+    recalculateShippingRates,
+  ]);
+
   const handleCheckPincode = async (pin: string) => {
     if (!/^[1-9][0-9]{5}$/.test(pin)) {
       setPinStatus("Enter a valid 6-digit PIN code.");
       return;
     }
-    try {
-      const res = await apiFetch<{
-        city: string;
-        estimatedDeliveryDate: string;
-        courierName: string;
-      }>(`/shipping/serviceability?pincode=${pin}`);
-      setPinStatus(
-        `Serviceable: ${res.city} • Est. delivery ${res.estimatedDeliveryDate} (${res.courierName})`
+    if (cart) {
+      await recalculateShippingRates(
+        pin,
+        paymentMethod,
+        cart.summary.subtotal,
+        cart.summary.totalWeightGrams || 150
       );
-    } catch (err) {
-      setPinStatus(err instanceof Error ? err.message : "Unserviceable PIN");
     }
   };
 
@@ -187,21 +279,93 @@ export default function BagCheckoutPage() {
         await refreshUser();
       }
 
+      const hasSavedAddresses = Boolean(user?.addresses && user.addresses.length > 0);
+      const usingNewAddressForm = newAddressMode || !hasSavedAddresses;
       let addressId = selectedAddressId;
-      if (newAddressMode || !addressId) {
+
+      if (usingNewAddressForm) {
+        if (addrForm.fullName.trim().length < 2) {
+          setCheckoutError("Please enter the recipient's full name.");
+          return;
+        }
+        if (addrForm.phone.trim().length < 10) {
+          setCheckoutError("Please enter a valid 10-digit mobile number.");
+          return;
+        }
+        if (addrForm.line1.trim().length < 4) {
+          setCheckoutError("Please enter your house / street address.");
+          return;
+        }
+        if (addrForm.line2.trim().length < 2) {
+          setCheckoutError("Please enter your nearest landmark.");
+          return;
+        }
+        if (addrForm.city.trim().length < 2 || addrForm.state.trim().length < 2) {
+          setCheckoutError("Please enter your city and state.");
+          return;
+        }
+        if (!/^[1-9][0-9]{5}$/.test(addrForm.pincode.trim())) {
+          setCheckoutError("Please enter a valid 6-digit PIN code.");
+          return;
+        }
+
         const saved = await apiFetch<{
           address: { id: string };
         }>("/users/me/addresses", {
           method: "PUT",
-          body: JSON.stringify({ ...addrForm, isDefault: true }),
+          body: JSON.stringify({
+            fullName: addrForm.fullName.trim(),
+            phone: addrForm.phone.trim(),
+            line1: addrForm.line1.trim(),
+            line2: addrForm.line2.trim(),
+            city: addrForm.city.trim(),
+            state: addrForm.state.trim(),
+            pincode: addrForm.pincode.trim(),
+            isDefault: true,
+          }),
         });
         addressId = saved.address.id;
+        setSelectedAddressId(addressId);
+        setNewAddressMode(false);
+        await refreshUser();
+      } else {
+        const selectedAddr = user?.addresses.find((a) => a.id === addressId);
+        if (!selectedAddr) {
+          setCheckoutError("Please select or add a delivery address with your nearest landmark.");
+          return;
+        }
+        if (!selectedAddr.line2 || selectedAddr.line2.trim().length < 2) {
+          if (missingLandmarkInput.trim().length < 2) {
+            setCheckoutError(
+              "Please enter the nearest landmark for your selected delivery address."
+            );
+            return;
+          }
+          await apiFetch("/users/me/addresses", {
+            method: "PUT",
+            body: JSON.stringify({
+              id: selectedAddr.id,
+              fullName: selectedAddr.fullName,
+              phone: selectedAddr.phone,
+              line1: selectedAddr.line1,
+              line2: missingLandmarkInput.trim(),
+              city: selectedAddr.city,
+              state: selectedAddr.state,
+              pincode: selectedAddr.pincode,
+              isDefault: selectedAddr.isDefault,
+            }),
+          });
+          setMissingLandmarkInput("");
+          await refreshUser();
+        }
       }
 
       const initRes = await apiFetch<{
         orderId: string;
         orderNumber: string;
-        razorpayOrderId: string;
+        razorpayOrderId?: string;
+        codConfirmed?: boolean;
+        paymentMethod?: string;
         amount: number;
       }>("/checkout/initiate", {
         method: "POST",
@@ -209,12 +373,19 @@ export default function BagCheckoutPage() {
           addressId,
           promoCode: cart?.summary.appliedPromo || undefined,
           giftWrap,
+          paymentMethod,
         }),
       });
 
       setPendingOrder(initRes);
-      setStep(3);
-      setRzpOpen(true);
+      if (initRes.codConfirmed || initRes.paymentMethod === "COD") {
+        setRzpOpen(false);
+        setStep(4);
+        await refreshUser();
+      } else {
+        setStep(3);
+        setRzpOpen(true);
+      }
     } catch (err) {
       setCheckoutError(
         err instanceof Error ? err.message : "Could not initiate checkout."
@@ -341,7 +512,11 @@ export default function BagCheckoutPage() {
               </p>
             </div>
             <div className="bg-[#FAF7F0] border border-[#E6DEC8] rounded-xl p-4 text-sm flex justify-between">
-              <span className="text-[#6E6356]">Amount Paid (Incl. 3% GST)</span>
+              <span className="text-[#6E6356]">
+                {pendingOrder.paymentMethod === "COD"
+                  ? "Total Payable on Delivery (Incl. 3% GST)"
+                  : "Amount Paid (Incl. 3% GST)"}
+              </span>
               <span className="font-bold">{formatINR(pendingOrder.amount)}</span>
             </div>
             <div className="flex flex-wrap justify-center gap-3 pt-2">
@@ -355,7 +530,7 @@ export default function BagCheckoutPage() {
                 <Download className="w-4 h-4" /> Download GST Invoice
               </button>
               <Link
-                href="/account/orders"
+                href={`/track-order?query=${encodeURIComponent(pendingOrder.orderNumber)}`}
                 className="devi-gold-btn inline-flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-semibold"
               >
                 <span>Track Live Shipment</span>
@@ -515,6 +690,7 @@ export default function BagCheckoutPage() {
                             checked={selectedAddressId === addr.id}
                             onChange={() => {
                               setSelectedAddressId(addr.id);
+                              setMissingLandmarkInput("");
                               handleCheckPincode(addr.pincode);
                             }}
                             className="mt-1 accent-[#B59149]"
@@ -523,61 +699,102 @@ export default function BagCheckoutPage() {
                             <p className="font-semibold text-sm text-[#1F1A14]">
                               {addr.fullName} ({addr.phone})
                             </p>
-                            <p className="text-[#4B4237]">
-                              {addr.line1}
-                              {addr.line2 ? `, ${addr.line2}` : ""}
-                            </p>
+                            <p className="text-[#4B4237]">{addr.line1}</p>
+                            {addr.line2 && addr.line2.trim().length >= 2 ? (
+                              <p className="text-[#4B4237]">
+                                <span className="font-medium text-[#1F1A14]">Nearest Landmark:</span>{" "}
+                                {addr.line2}
+                              </p>
+                            ) : (
+                              <p className="text-amber-800 font-medium">
+                                Nearest landmark missing — required to place order
+                              </p>
+                            )}
                             <p className="text-[#4B4237]">
                               {addr.city}, {addr.state} — {addr.pincode}
                             </p>
                           </div>
                         </label>
                       ))}
+
+                      {(() => {
+                        const sel = user.addresses.find((a) => a.id === selectedAddressId);
+                        if (!sel || (sel.line2 && sel.line2.trim().length >= 2)) return null;
+                        return (
+                          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
+                            <p className="text-xs font-semibold text-amber-900">
+                              Nearest Landmark Required
+                            </p>
+                            <input
+                              required
+                              placeholder="Enter nearest landmark (e.g. Near City Mall, Opp. Metro Gate) *"
+                              value={missingLandmarkInput}
+                              onChange={(e) => setMissingLandmarkInput(e.target.value)}
+                              className="w-full bg-white border border-amber-300 rounded-lg px-3 py-2 text-xs"
+                            />
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setNewAddressMode((v) => !v)}
-                    className="text-xs font-semibold text-[#8B6D38] underline cursor-pointer"
-                  >
-                    {newAddressMode ? "Use Saved Address" : "+ Add a New Delivery Address"}
-                  </button>
+                  {user?.addresses && user.addresses.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setNewAddressMode((v) => !v)}
+                      className="text-xs font-semibold text-[#8B6D38] underline cursor-pointer"
+                    >
+                      {newAddressMode ? "Use Saved Address" : "+ Add a New Delivery Address"}
+                    </button>
+                  )}
 
-                  {newAddressMode && (
+                  {(newAddressMode || !user?.addresses?.length) && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                       <input
-                        placeholder="Full Name"
+                        required
+                        placeholder="Full Name *"
                         value={addrForm.fullName}
                         onChange={(e) => setAddrForm({ ...addrForm, fullName: e.target.value })}
                         className="bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2 text-xs"
                       />
                       <input
-                        placeholder="Phone (10 digits)"
+                        required
+                        placeholder="Phone (10 digits) *"
                         value={addrForm.phone}
                         onChange={(e) => setAddrForm({ ...addrForm, phone: e.target.value })}
                         className="bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2 text-xs"
                       />
                       <input
-                        placeholder="Address Line 1"
+                        required
+                        placeholder="House / Flat / Street Address *"
                         value={addrForm.line1}
                         onChange={(e) => setAddrForm({ ...addrForm, line1: e.target.value })}
                         className="sm:col-span-2 bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2 text-xs"
                       />
                       <input
-                        placeholder="City"
+                        required
+                        placeholder="Nearest Landmark (e.g. Near City Mall, Opp. Metro Gate) *"
+                        value={addrForm.line2}
+                        onChange={(e) => setAddrForm({ ...addrForm, line2: e.target.value })}
+                        className="sm:col-span-2 bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2 text-xs"
+                      />
+                      <input
+                        required
+                        placeholder="City *"
                         value={addrForm.city}
                         onChange={(e) => setAddrForm({ ...addrForm, city: e.target.value })}
                         className="bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2 text-xs"
                       />
                       <input
-                        placeholder="State"
+                        required
+                        placeholder="State *"
                         value={addrForm.state}
                         onChange={(e) => setAddrForm({ ...addrForm, state: e.target.value })}
                         className="bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2 text-xs"
                       />
                       <input
-                        placeholder="6-digit PIN Code"
+                        required
+                        placeholder="6-digit PIN Code *"
                         maxLength={6}
                         value={addrForm.pincode}
                         onChange={(e) => {
@@ -596,6 +813,61 @@ export default function BagCheckoutPage() {
                       {pinStatus}
                     </p>
                   )}
+
+                  {/* Payment Method Selection: UPI/Prepaid vs Cash on Delivery */}
+                  <div className="border-t border-[#EDE6D6] pt-4 space-y-2.5">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#8B6D38]">
+                      Payment Method
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod("PREPAID")}
+                        className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
+                          paymentMethod === "PREPAID"
+                            ? "border-[#C5A059] bg-[#FAF6EC]"
+                            : "border-[#E6DEC8] bg-white hover:bg-[#FAF7F0]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-[#1F1A14]">
+                            UPI / Card / NetBanking
+                          </span>
+                          <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[#E6F3EA] text-[#216B42]">
+                            Instant
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#6E6356] mt-1">
+                          Zero COD surcharge · Priority dispatch
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={shippingQuote !== null && !shippingQuote.codAvailable}
+                        onClick={() => setPaymentMethod("COD")}
+                        className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                          paymentMethod === "COD"
+                            ? "border-[#C5A059] bg-[#FAF6EC]"
+                            : "border-[#E6DEC8] bg-white hover:bg-[#FAF7F0]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-[#1F1A14]">
+                            Cash on Delivery (COD)
+                          </span>
+                          <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[#EFE4CE] text-[#7E6330]">
+                            Pay on Arrival
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#6E6356] mt-1">
+                          {shippingQuote && !shippingQuote.codAvailable
+                            ? "Unavailable for entered PIN code"
+                            : "Pay via cash or UPI to courier at doorstep"}
+                        </p>
+                      </button>
+                    </div>
+                  </div>
 
                   {/* Statutory PAN KYC Check for Orders >= ₹2,00,000 */}
                   {cart.summary.requiresPan && (
@@ -635,9 +907,28 @@ export default function BagCheckoutPage() {
                   <span className="font-medium">{formatINR(cart.summary.subtotal)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Insured Shipping</span>
-                  <span className="font-medium">Complimentary</span>
+                  <span>
+                    Courier Shipping{" "}
+                    {shippingQuote?.courierName ? `(${shippingQuote.courierName})` : ""}
+                  </span>
+                  <span className="font-medium">
+                    {calculatingRates
+                      ? "Calculating..."
+                      : !shippingQuote
+                        ? "Enter PIN"
+                        : shippingQuote.shippingCharge === 0
+                          ? "FREE"
+                          : formatINR(shippingQuote.shippingCharge)}
+                  </span>
                 </div>
+                {paymentMethod === "COD" && (shippingQuote?.codFee || 0) > 0 && (
+                  <div className="flex justify-between text-[#8B6D38]">
+                    <span>COD Handling Fee</span>
+                    <span className="font-medium">
+                      {formatINR(shippingQuote?.codFee || 0)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>Estimated GST (3%)</span>
                   <span className="font-medium">{formatINR(cart.summary.gstAmount)}</span>
@@ -663,10 +954,21 @@ export default function BagCheckoutPage() {
                 )}
               </div>
 
+              {shippingQuote && shippingQuote.freeShippingApplied && (
+                <p className="text-[11px] text-[#216B42] bg-[#E6F3EA] px-3 py-1.5 rounded-lg">
+                  Free shipping unlocked (orders above{" "}
+                  {formatINR(shippingQuote.freeShippingThreshold)})!
+                </p>
+              )}
+
               <div className="border-t border-[#DED4BE] pt-3 flex items-center justify-between">
-                <span className="text-base font-bold text-[#1F1A14]">Total</span>
+                <span className="text-base font-bold text-[#1F1A14]">Grand Total</span>
                 <span className="text-2xl font-bold text-[#1F1A14]">
-                  {formatINR(cart.summary.totalAmount)}
+                  {formatINR(
+                    cart.summary.totalAmount +
+                      (shippingQuote?.shippingCharge || 0) +
+                      (paymentMethod === "COD" ? shippingQuote?.codFee || 0 : 0)
+                  )}
                 </span>
               </div>
 
@@ -749,7 +1051,7 @@ export default function BagCheckoutPage() {
 
       <StorefrontFooter />
 
-      {pendingOrder && (
+      {pendingOrder && pendingOrder.razorpayOrderId && (
         <RazorpaySandboxModal
           open={rzpOpen}
           orderNumber={pendingOrder.orderNumber}

@@ -9,7 +9,6 @@ import {
   Heart,
   MapPin,
   Gift,
-  Calendar,
   Settings,
   LogOut,
   Sparkles,
@@ -44,11 +43,6 @@ export function AccountSidebar() {
       href: "/account/rewards",
       label: `Devi Rewards (${(user?.rewardPoints ?? 2450).toLocaleString("en-IN")} pts)`,
       icon: Gift,
-    },
-    {
-      href: "/account/appointments",
-      label: "Bespoke Appointments",
-      icon: Calendar,
     },
     { href: "/account/settings", label: "Account Settings", icon: Settings },
   ];

@@ -13,7 +13,6 @@ import {
 import { StorefrontHeader } from "@/components/StorefrontHeader";
 import { StorefrontFooter } from "@/components/StorefrontFooter";
 import { AccountSidebar } from "@/components/AccountSidebar";
-import { BespokeModal } from "@/components/BespokeModal";
 import { apiFetch, API_BASE, formatINR, getStoredToken } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 
@@ -64,13 +63,16 @@ export default function OrdersTrackingPage() {
   });
   const [tab, setTab] = useState<"all" | "in_transit" | "delivered" | "cancelled">("all");
   const [search, setSearch] = useState("");
-  const [bespokeOpen, setBespokeOpen] = useState(false);
 
   const [trackingModalOrder, setTrackingModalOrder] = useState<OrderRecord | null>(null);
   const [returnModalOrder, setReturnModalOrder] = useState<OrderRecord | null>(null);
-  const [returnType, setReturnType] = useState<"exchange" | "buyback" | "repair">("exchange");
+  const [returnType, setReturnType] = useState<
+    "return" | "exchange" | "buyback" | "repair"
+  >("return");
   const [returnReason, setReturnReason] = useState("");
   const [returnSuccess, setReturnSuccess] = useState(false);
+  const [returnError, setReturnError] = useState("");
+  const [returnSubmitting, setReturnSubmitting] = useState(false);
 
   const fetchOrders = useCallback(async () => {
     if (!user) return;
@@ -122,11 +124,22 @@ export default function OrdersTrackingPage() {
   const submitReturnRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!returnModalOrder) return;
-    await apiFetch(`/orders/${returnModalOrder.id}/return-request`, {
-      method: "POST",
-      body: JSON.stringify({ type: returnType, reason: returnReason }),
-    });
-    setReturnSuccess(true);
+    setReturnError("");
+    setReturnSubmitting(true);
+    try {
+      await apiFetch(`/orders/${returnModalOrder.id}/return-request`, {
+        method: "POST",
+        body: JSON.stringify({ type: returnType, reason: returnReason }),
+      });
+      setReturnSuccess(true);
+      await fetchOrders();
+    } catch (err) {
+      setReturnError(
+        err instanceof Error ? err.message : "Could not submit return request."
+      );
+    } finally {
+      setReturnSubmitting(false);
+    }
   };
 
   if (authLoading || !user) {
@@ -158,7 +171,7 @@ export default function OrdersTrackingPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F0]">
-      <StorefrontHeader onOpenBespoke={() => setBespokeOpen(true)} />
+      <StorefrontHeader />
 
       <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-7">
         {/* Breadcrumb */}
@@ -305,13 +318,12 @@ export default function OrdersTrackingPage() {
                   >
                     Download Invoice
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setBespokeOpen(true)}
-                    className="text-xs font-medium text-[#8B6D38] hover:underline ml-1 cursor-pointer"
+                  <Link
+                    href="/legal?tab=contact"
+                    className="text-xs font-medium text-[#8B6D38] hover:underline ml-1"
                   >
-                    Need Atelier Assistance?
-                  </button>
+                    Need Assistance?
+                  </Link>
                 </div>
               </div>
             )}
@@ -407,6 +419,12 @@ export default function OrdersTrackingPage() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/track-order?query=${encodeURIComponent(ord.shipment?.awbCode || ord.orderNumber)}`}
+                          className="px-3.5 py-1.5 rounded-lg bg-[#FAF7F0] border border-[#D4C3A3] text-xs font-semibold text-[#8B6D38] hover:bg-[#F3E9D2]"
+                        >
+                          Track Shipment →
+                        </Link>
                         <button
                           type="button"
                           onClick={() => setTrackingModalOrder(ord)}
@@ -434,11 +452,13 @@ export default function OrdersTrackingPage() {
                             onClick={() => {
                               setReturnModalOrder(ord);
                               setReturnSuccess(false);
+                              setReturnError("");
+                              setReturnType("return");
                               setReturnReason("");
                             }}
                             className="px-3 py-1.5 rounded-lg text-xs text-[#8B6D38] hover:underline inline-flex items-center gap-1 cursor-pointer"
                           >
-                            <RefreshCw className="w-3 h-3" /> Exchange/Repair
+                            <RefreshCw className="w-3 h-3" /> Return / Reverse Pickup
                           </button>
                         )}
                       </div>
@@ -537,18 +557,24 @@ export default function OrdersTrackingPage() {
               </p>
             ) : (
               <form onSubmit={submitReturnRequest} className="space-y-3">
+                {returnError && (
+                  <p className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
+                    {returnError}
+                  </p>
+                )}
                 <select
                   value={returnType}
                   onChange={(e) =>
                     setReturnType(
-                      e.target.value as "exchange" | "buyback" | "repair"
+                      e.target.value as "return" | "exchange" | "buyback" | "repair"
                     )
                   }
                   className="w-full bg-white border border-[#DED4BE] rounded-lg px-3 py-2 text-xs"
                 >
-                  <option value="exchange">15-Day Creation Exchange</option>
-                  <option value="buyback">Lifetime Gold Buyback</option>
-                  <option value="repair">Complimentary Polishing / Repair</option>
+                  <option value="return">7-Day Return &amp; Reverse Pickup</option>
+                  <option value="exchange">7-Day Size / Design Exchange</option>
+                  <option value="buyback">Buyback Request</option>
+                  <option value="repair">Polishing / Clasp Repair</option>
                 </select>
                 <textarea
                   required
@@ -571,7 +597,6 @@ export default function OrdersTrackingPage() {
       )}
 
       <StorefrontFooter />
-      <BespokeModal open={bespokeOpen} onClose={() => setBespokeOpen(false)} />
     </div>
   );
 }

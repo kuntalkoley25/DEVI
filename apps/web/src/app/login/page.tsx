@@ -67,6 +67,9 @@ function LoginFormContent() {
   const [regEmail, setRegEmail] = useState("");
   const [regPassword, setRegPassword] = useState("");
   const [regConfirmPassword, setRegConfirmPassword] = useState("");
+  const [regDob, setRegDob] = useState("");
+  const [regGuardianEmail, setRegGuardianEmail] = useState("");
+  const [regMarketingOptIn, setRegMarketingOptIn] = useState(false);
   const [showRegPassword, setShowRegPassword] = useState(false);
 
   const [loading, setLoading] = useState(false);
@@ -74,10 +77,13 @@ function LoginFormContent() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const isSafeInternalPath = (url: string) =>
+    url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\");
+
   const redirectAfterAuth = (profile: UserProfile) => {
     if (profile.role === "admin") {
       router.push("/admin");
-    } else if (nextUrl && nextUrl !== "/admin") {
+    } else if (nextUrl && isSafeInternalPath(nextUrl) && nextUrl !== "/admin") {
       router.push(nextUrl);
     } else {
       router.push("/account");
@@ -145,6 +151,10 @@ function LoginFormContent() {
       setError("Please enter a valid email address for account verification.");
       return;
     }
+    if (!regDob) {
+      setError("Please enter your date of birth to confirm eligibility under DPDP Act 2023.");
+      return;
+    }
     if (regPassword !== regConfirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -156,6 +166,9 @@ function LoginFormContent() {
         phone: regPhone,
         email: regEmail.trim().toLowerCase(),
         password: regPassword,
+        dateOfBirth: regDob,
+        guardianEmail: regGuardianEmail.trim() || undefined,
+        marketingOptIn: regMarketingOptIn,
       });
       redirectAfterAuth(profile);
     } catch (err) {
@@ -166,6 +179,19 @@ function LoginFormContent() {
       setLoading(false);
     }
   };
+
+  const regAgeYears = (() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(regDob)) return null;
+    const [y, m, d] = regDob.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (Number.isNaN(dt.getTime())) return null;
+    const now = new Date();
+    let age = now.getUTCFullYear() - dt.getUTCFullYear();
+    const md = now.getUTCMonth() - dt.getUTCMonth();
+    if (md < 0 || (md === 0 && now.getUTCDate() < dt.getUTCDate())) age--;
+    return age;
+  })();
+  const todayIso = new Date().toISOString().slice(0, 10);
 
   return (
     <main className="flex-1 flex items-center justify-center px-3 sm:px-4 py-8 sm:py-12">
@@ -297,10 +323,11 @@ function LoginFormContent() {
                   type="text"
                   required
                   value={identifier}
+                  data-private="true"
                   onChange={(e) => setIdentifier(e.target.value)}
                   placeholder="Enter email or 10-digit mobile number"
                   autoComplete="username"
-                  className="w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#B59149]"
+                  className="ph-no-capture w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#B59149]"
                 />
               </div>
 
@@ -323,10 +350,11 @@ function LoginFormContent() {
                     type={showPassword ? "text" : "password"}
                     required
                     value={password}
+                    data-private="true"
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
                     autoComplete="current-password"
-                    className="w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg pl-3.5 pr-10 py-2.5 text-sm focus:outline-none focus:border-[#B59149]"
+                    className="ph-no-capture w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg pl-3.5 pr-10 py-2.5 text-sm focus:outline-none focus:border-[#B59149]"
                   />
                   <button
                     type="button"
@@ -409,12 +437,44 @@ function LoginFormContent() {
                 type="email"
                 required
                 value={regEmail}
+                data-private="true"
                 onChange={(e) => setRegEmail(e.target.value)}
                 placeholder="Enter your email address"
                 autoComplete="email"
-                className="w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-[#B59149]"
+                className="ph-no-capture w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-[#B59149]"
               />
             </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-[#4B4237]">
+                Date of Birth * <span className="font-normal text-[#6E6356]">(18+ / DPDP Act)</span>
+              </label>
+              <input
+                type="date"
+                required
+                max={todayIso}
+                value={regDob}
+                data-private="true"
+                onChange={(e) => setRegDob(e.target.value)}
+                className="ph-no-capture w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-[#B59149]"
+              />
+            </div>
+
+            {regAgeYears !== null && regAgeYears < 18 && (
+              <div className="space-y-1.5 bg-[#FAF2E1] border border-[#E6D4AC] p-3 rounded-lg">
+                <p className="text-[11px] font-semibold text-[#6E521C]">
+                  Under-18 accounts are blocked when 18+ mode is active or require verifiable parental email consent under India DPDP Act 2023 Section 9.
+                </p>
+                <input
+                  type="email"
+                  value={regGuardianEmail}
+                  data-private="true"
+                  onChange={(e) => setRegGuardianEmail(e.target.value)}
+                  placeholder="Parent / Legal Guardian Email (if minor signups enabled)"
+                  className="ph-no-capture w-full bg-white border border-[#DED4BE] rounded-lg px-3 py-1.5 text-xs"
+                />
+              </div>
+            )}
 
             <div className="space-y-1">
               <label className="text-xs font-semibold text-[#4B4237]">
@@ -461,6 +521,18 @@ function LoginFormContent() {
                 className="w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-[#B59149]"
               />
             </div>
+
+            <label className="flex items-start gap-2.5 text-[11.5px] text-[#5B5044] cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={regMarketingOptIn}
+                onChange={(e) => setRegMarketingOptIn(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-[#8B6D38]"
+              />
+              <span>
+                Email me new DEVI collection drops and festive offers (optional; you can unsubscribe in one click anytime).
+              </span>
+            </label>
 
             <button
               type="submit"

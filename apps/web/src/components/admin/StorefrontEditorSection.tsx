@@ -157,19 +157,6 @@ export function StorefrontEditorSection() {
             />
             <span>Show Track Order</span>
           </label>
-          <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
-            <input
-              type="checkbox"
-              checked={draft.header.showBespokeButton}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  header: { ...draft.header, showBespokeButton: e.target.checked },
-                })
-              }
-            />
-            <span>Show Bespoke Consultation</span>
-          </label>
         </div>
 
         <div className="space-y-2 pt-2">
@@ -404,19 +391,6 @@ export function StorefrontEditorSection() {
               className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2"
             />
           </div>
-          <div>
-            <label className="font-semibold text-[#4B4237]">Ateliers Section Heading</label>
-            <input
-              value={draft.sections.ateliersHeading}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  sections: { ...draft.sections, ateliersHeading: e.target.value },
-                })
-              }
-              className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2"
-            />
-          </div>
         </div>
       </div>
 
@@ -547,32 +521,6 @@ export function StorefrontEditorSection() {
               className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2"
             />
           </div>
-          <div>
-            <label className="font-semibold text-[#4B4237]">Newsletter Title</label>
-            <input
-              value={draft.footer.newsletterTitle}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  footer: { ...draft.footer, newsletterTitle: e.target.value },
-                })
-              }
-              className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2"
-            />
-          </div>
-          <div>
-            <label className="font-semibold text-[#4B4237]">Newsletter Subtitle</label>
-            <input
-              value={draft.footer.newsletterSubtitle}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  footer: { ...draft.footer, newsletterSubtitle: e.target.value },
-                })
-              }
-              className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2"
-            />
-          </div>
           <div className="sm:col-span-2">
             <label className="font-semibold text-[#4B4237]">Footer Bottom Strip</label>
             <input
@@ -617,139 +565,79 @@ export function StorefrontEditorSection() {
         </div>
       </div>
 
-      {/* Heritage Ateliers */}
+      {/* Seller & Thermal Shipping Label Details */}
       <div className="devi-card p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-serif text-xl font-semibold">Heritage Ateliers</h2>
-          <button
-            type="button"
-            onClick={() =>
-              setDraft({
-                ...draft,
-                ateliers: [
-                  ...draft.ateliers,
-                  {
-                    id: `atelier-${Date.now()}`,
-                    name: "New Atelier",
-                    city: "Kolkata",
-                    address: "Park Street, Kolkata",
-                    hours: "11:00 AM – 8:00 PM",
-                    latitude: 22.5535,
-                    longitude: 88.3525,
-                  },
-                ],
-              })
-            }
-            className="px-3 py-1.5 rounded-lg border border-[#D4C3A3] bg-[#FAF7F0] font-semibold inline-flex items-center gap-1 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Atelier
-          </button>
-        </div>
-
-        <div className="space-y-3">
-          {draft.ateliers.map((a, idx) => (
-            <div
-              key={a.id}
-              className="bg-[#FAF7F0] border border-[#E6DEC8] rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-center"
-            >
-              <input
-                value={a.name}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    ateliers: draft.ateliers.map((it, i) =>
-                      i === idx ? { ...it, name: e.target.value } : it
-                    ),
-                  })
-                }
-                placeholder="Atelier Name"
-                className="bg-white border border-[#DED4BE] rounded px-2.5 py-1.5"
-              />
-              <input
-                value={a.city}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    ateliers: draft.ateliers.map((it, i) =>
-                      i === idx ? { ...it, city: e.target.value } : it
-                    ),
-                  })
-                }
-                placeholder="City"
-                className="bg-white border border-[#DED4BE] rounded px-2.5 py-1.5"
-              />
-              <input
-                value={a.address}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    ateliers: draft.ateliers.map((it, i) =>
-                      i === idx ? { ...it, address: e.target.value } : it
-                    ),
-                  })
-                }
-                placeholder="Full Address"
-                className="sm:col-span-2 bg-white border border-[#DED4BE] rounded px-2.5 py-1.5"
-              />
-              <input
-                value={a.hours}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    ateliers: draft.ateliers.map((it, i) =>
-                      i === idx ? { ...it, hours: e.target.value } : it
-                    ),
-                  })
-                }
-                placeholder="Hours"
-                className="bg-white border border-[#DED4BE] rounded px-2.5 py-1.5"
-              />
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="number"
-                  step="0.0001"
-                  value={a.latitude}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      ateliers: draft.ateliers.map((it, i) =>
-                        i === idx ? { ...it, latitude: Number(e.target.value) } : it
-                      ),
-                    })
-                  }
-                  placeholder="Lat"
-                  className="w-20 bg-white border border-[#DED4BE] rounded px-2 py-1.5"
-                />
-                <input
-                  type="number"
-                  step="0.0001"
-                  value={a.longitude}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      ateliers: draft.ateliers.map((it, i) =>
-                        i === idx ? { ...it, longitude: Number(e.target.value) } : it
-                      ),
-                    })
-                  }
-                  placeholder="Lng"
-                  className="w-20 bg-white border border-[#DED4BE] rounded px-2 py-1.5"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDraft({
-                      ...draft,
-                      ateliers: draft.ateliers.filter((_, i) => i !== idx),
-                    })
-                  }
-                  className="p-1.5 text-red-700 hover:bg-red-50 rounded cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
+        <h2 className="font-serif text-xl font-semibold">
+          Seller &amp; Thermal Shipping Label Details
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="font-semibold text-[#4B4237]">Seller / Legal Entity Name</label>
+            <input
+              value={draft.seller.legalName}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  seller: { ...draft.seller, legalName: e.target.value },
+                })
+              }
+              className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="font-semibold text-[#4B4237]">Seller Contact Phone</label>
+            <input
+              value={draft.seller.phone}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  seller: { ...draft.seller, phone: e.target.value },
+                })
+              }
+              className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="font-semibold text-[#4B4237]">
+              Dispatch &amp; Return Address (Printed on 4×6 Shipping Labels)
+            </label>
+            <input
+              value={draft.seller.dispatchAddress}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  seller: { ...draft.seller, dispatchAddress: e.target.value },
+                })
+              }
+              className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="font-semibold text-[#4B4237]">Seller Support Email</label>
+            <input
+              value={draft.seller.email}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  seller: { ...draft.seller, email: e.target.value },
+                })
+              }
+              className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="font-semibold text-[#4B4237]">GSTIN</label>
+            <input
+              value={draft.seller.gstin}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  seller: { ...draft.seller, gstin: e.target.value.toUpperCase() },
+                })
+              }
+              className="mt-1 w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2 uppercase"
+            />
+          </div>
         </div>
       </div>
     </form>

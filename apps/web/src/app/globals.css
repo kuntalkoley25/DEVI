@@ -59,3 +59,224 @@
   border: 1px solid #E6DEC8;
   border-radius: 12px;
 }
+
+.devi-range-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  outline: none;
+}
+
+.devi-range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #D3B26E 0%, #B48E45 100%);
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(31, 26, 20, 0.28);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.devi-range-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.08);
+  box-shadow: 0 2px 6px rgba(139, 109, 56, 0.45);
+}
+
+.devi-range-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #D3B26E 0%, #B48E45 100%);
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(31, 26, 20, 0.28);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.devi-range-slider::-moz-range-thumb:hover {
+  transform: scale(1.08);
+  box-shadow: 0 2px 6px rgba(139, 109, 56, 0.45);
+}
+
+.devi-range-slider:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Swiss-Editorial Admin Theme & View Transitions Diagonal Wipe */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+  animation: admin-diagonal-wipe 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes admin-diagonal-wipe {
+  0% {
+    clip-path: polygon(100% 0%, 100% 0%, 100% 0%, 100% 0%);
+  }
+  50% {
+    clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 40% 100%);
+  }
+  100% {
+    clip-path: polygon(-40% 0%, 100% 0%, 100% 100%, 0% 140%);
+  }
+}
+
+.admin-shell {
+  --adm-canvas: #FAF7F0;
+  --adm-surface: #F5EFE2;
+  --adm-card: #FFFFFF;
+  --adm-card-muted: #F6F0E4;
+  --adm-border: #E6DEC8;
+  --adm-text: #1F1A14;
+  --adm-muted: #6E6356;
+  --adm-hero-bg: #1F1A14;
+  --adm-hero-fg: #FAF7F0;
+  --adm-accent: #8B6D38;
+  --adm-accent-gold: #C5A059;
+  background-color: var(--adm-canvas);
+  color: var(--adm-text);
+}
+
+.admin-shell.admin-dark {
+  --adm-canvas: #0D0D0D;
+  --adm-surface: #141414;
+  --adm-card: #171717;
+  --adm-card-muted: #1F1F1F;
+  --adm-border: #262626;
+  --adm-text: #FFFFFF;
+  --adm-muted: #A3A3A3;
+  --adm-hero-bg: #1F1F1F;
+  --adm-hero-fg: #FFFFFF;
+  --adm-accent: #C5A059;
+  --adm-accent-gold: #D4B06A;
+  background-color: var(--adm-canvas);
+  color: var(--adm-text);
+}
+
+.admin-shell.admin-dark .devi-card {
+  background-color: #171717;
+  border-color: #262626;
+  color: #FFFFFF;
+}
+
+.admin-shell.admin-dark .devi-soft-card {
+  background-color: #1D1D1D;
+  border-color: #262626;
+  color: #FFFFFF;
+}
+
+.admin-shell.admin-dark input,
+.admin-shell.admin-dark select,
+.admin-shell.admin-dark textarea {
+  background-color: #121212;
+  border-color: #2E2E2E;
+  color: #FFFFFF;
+}
+
+.admin-shell.admin-dark input::placeholder,
+.admin-shell.admin-dark textarea::placeholder {
+  color: #737373;
+}
+
+.admin-shell.admin-dark .bg-white {
+  background-color: #171717;
+}
+
+.admin-shell.admin-dark .bg-\[\#FAF7F0\],
+.admin-shell.admin-dark .bg-\[\#F6F0E4\],
+.admin-shell.admin-dark .bg-\[\#F5EFE2\],
+.admin-shell.admin-dark .bg-\[\#EFE8DA\],
+.admin-shell.admin-dark .bg-\[\#FAF6EC\] {
+  background-color: #1C1C1C;
+}
+
+.admin-shell.admin-dark .text-\[\#1F1A14\],
+.admin-shell.admin-dark .text-\[\#3A3127\],
+.admin-shell.admin-dark .text-\[\#4B4237\] {
+  color: #F5F5F5;
+}
+
+.admin-shell.admin-dark .text-\[\#6E6356\],
+.admin-shell.admin-dark .text-\[\#5B5044\] {
+  color: #A3A3A3;
+}
+
+.admin-shell.admin-dark .border-\[\#E6DEC8\],
+.admin-shell.admin-dark .border-\[\#EDE6D6\],
+.admin-shell.admin-dark .border-\[\#DED4BE\] {
+  border-color: #262626;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Fluid Glassmorphic Editorial Design Tokens (DEVI Warm Ivory & Gold Palette) */
+.devi-glass {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(212, 185, 128, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 14px 36px -16px rgba(31, 26, 20, 0.09);
+}
+
+.devi-glass-warm {
+  background: rgba(250, 247, 240, 0.78);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(212, 185, 128, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 12px 32px -14px rgba(139, 109, 56, 0.14);
+}
+
+.devi-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.28s ease,
+    box-shadow 0.28s ease;
+}
+
+.devi-spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+  background: radial-gradient(
+    280px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(197, 160, 89, 0.22),
+    transparent 70%
+  );
+}
+
+.devi-spotlight-card:hover::before {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}

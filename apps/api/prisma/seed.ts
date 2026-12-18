@@ -24,7 +24,13 @@ async function main() {
   await prisma.otpSession.deleteMany();
   await prisma.user.deleteMany();
 
-  const passHash = await bcrypt.hash("kuntal@2226", 8);
+  const seedAdminPassword = process.env.SEED_ADMIN_PASSWORD?.trim();
+  if (!seedAdminPassword) {
+    throw new Error(
+      "SEED_ADMIN_PASSWORD environment variable must be explicitly provided to seed admin."
+    );
+  }
+  const passHash = await bcrypt.hash(seedAdminPassword, 12);
 
   // 1. Store Administrator Account
   const admin = await prisma.user.create({

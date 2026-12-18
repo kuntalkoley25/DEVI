@@ -9,7 +9,9 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "sourceMap": false,
+    "inlineSourceMap": false
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "prisma", "tests"]

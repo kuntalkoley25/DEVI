@@ -12,6 +12,7 @@ export default function AccountSettingsPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [verifyNotice, setVerifyNotice] = useState("");
@@ -21,6 +22,7 @@ export default function AccountSettingsPage() {
       setName(user.name || "");
       setEmail(user.email || "");
       setPhone(user.phone?.startsWith("g-") ? "" : user.phone || "");
+      setMarketingOptIn(Boolean(user.marketingOptIn));
     }
   }, [user]);
 
@@ -35,6 +37,7 @@ export default function AccountSettingsPage() {
           name,
           email: email.trim() || undefined,
           phone: phone.trim() || undefined,
+          marketingOptIn,
         }),
       });
       await refreshUser();
@@ -133,6 +136,36 @@ export default function AccountSettingsPage() {
                   </div>
                 )}
               </div>
+              <div className="border-t border-[#E6DEC8] pt-3 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#5B5044]">DPDP Age Verification</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                      user?.isAgeVerified
+                        ? "bg-[#E6F3EA] text-[#216B42]"
+                        : "bg-[#FAF2E1] text-[#6E521C]"
+                    }`}
+                  >
+                    {user?.isAgeVerified ? "Verified (18+ / Consented)" : user?.parentalConsentStatus || "Pending"}
+                  </span>
+                </div>
+
+                <label className="flex items-start gap-2.5 cursor-pointer text-[#4B4237]">
+                  <input
+                    type="checkbox"
+                    checked={marketingOptIn}
+                    onChange={(e) => {
+                      setMarketingOptIn(e.target.checked);
+                      setSaved(false);
+                    }}
+                    className="mt-0.5 w-4 h-4 accent-[#8B6D38]"
+                  />
+                  <span>
+                    Receive promotional drops &amp; offers by email (CAN-SPAM opt-in; transactional order &amp; OTP emails remain enabled).
+                  </span>
+                </label>
+              </div>
+
               <button
                 type="submit"
                 className="devi-gold-btn px-5 py-2.5 rounded-lg text-xs font-semibold cursor-pointer"

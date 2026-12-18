@@ -32,7 +32,6 @@ import {
 } from "lucide-react";
 import { StorefrontHeader } from "@/components/StorefrontHeader";
 import { StorefrontFooter } from "@/components/StorefrontFooter";
-import { BespokeModal } from "@/components/BespokeModal";
 import { useStoreSettings } from "@/context/StoreSettingsContext";
 
 type LegalPageKey = "contact" | "privacy" | "terms" | "refund" | "shipping";
@@ -113,10 +112,6 @@ const FAQS = [
   {
     q: "Is my jewellery insured during shipping?",
     a: "Completely. DEVI insures every domestic parcel for 100% of its invoice value from dispatch until OTP-verified handover to you.",
-  },
-  {
-    q: "Can I book a private bridal or bespoke consultation?",
-    a: "Yes. Select Bespoke / Bridal Consultation in the concierge form or click Book Private Visit from the storefront to schedule an in-atelier or video appointment.",
   },
   {
     q: "What payment methods are accepted on DEVI?",
@@ -221,7 +216,6 @@ function LegalCentreContent() {
   const [brand, setBrand] = useState<BrandConfig>(DEFAULT_BRAND);
   const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [brandDraft, setBrandDraft] = useState<BrandConfig>(DEFAULT_BRAND);
-  const [bespokeOpen, setBespokeOpen] = useState(false);
 
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [toast, setToast] = useState("");
@@ -778,7 +772,7 @@ function LegalCentreContent() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F0] text-[#1F1A14]">
-      <StorefrontHeader onOpenBespoke={() => setBespokeOpen(true)} />
+      <StorefrontHeader />
 
       {/* Legal Policy Sub-Nav Strip */}
       <div className="border-b border-[#E6DEC8] bg-white/80 backdrop-blur-xs">
@@ -1084,8 +1078,8 @@ function LegalCentreContent() {
                       <option value="Order & Insured Shipping">
                         Order &amp; Insured Shipping
                       </option>
-                      <option value="Bespoke / Bridal Consultation">
-                        Bespoke / Bridal Consultation
+                      <option value="Bridal & Styling Assistance">
+                        Bridal &amp; Styling Assistance
                       </option>
                       <option value="Return, Exchange & Re-Plating">
                         Return, Exchange &amp; Re-Plating Care
@@ -1511,7 +1505,6 @@ function LegalCentreContent() {
       </main>
 
       <StorefrontFooter />
-      <BespokeModal open={bespokeOpen} onClose={() => setBespokeOpen(false)} />
 
       {/* Brand Details Customizer Modal */}
       {brandModalOpen && (

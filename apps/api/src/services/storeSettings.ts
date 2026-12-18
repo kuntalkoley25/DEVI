@@ -74,6 +74,13 @@ export interface StoreSettings {
     giftWrapFee: number;
     warrantyText: string;
   };
+  seller: {
+    legalName: string;
+    dispatchAddress: string;
+    phone: string;
+    email: string;
+    gstin: string;
+  };
 }
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
@@ -86,7 +93,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     topBarAnnouncement: "Free Shipping Across India",
     showLocationButton: true,
     showTrackOrder: true,
-    showBespokeButton: true,
+    showBespokeButton: false,
     navLinks: [
       { label: "HOME", href: "/" },
       { label: "SHOP", href: "/shop" },
@@ -108,7 +115,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     "Anti-Tarnish Imitation Craft",
     "Insured Nationwide Shipping",
     "Secure Payments",
-    "Private Consultation",
+    "15-Day Easy Exchange",
   ],
   banners: {
     bridal: {
@@ -134,12 +141,12 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   },
   footer: {
     aboutText:
-      "Handcrafted gold-plated, American Diamond (CZ), and Kundan imitation jewellery. Anti-tarnish, nickel-free ateliers across Mumbai, New Delhi, and Jaipur.",
+      "DEVI is an online jewellery sub-brand powered by KK Jewellery Enterprise, crafting anti-tarnish, nickel-free gold-plated, American Diamond (CZ), and Kundan imitation jewellery.",
     newsletterTitle: "Subscribe to the Atelier Newsletter",
     newsletterSubtitle:
       "Receive private previews of new imitation bridal & festive drops.",
     bottomStrip:
-      "Anti-Tarnish Finish • Insured Nationwide Shipping • Secure Payments • Private Consultation",
+      "Anti-Tarnish Finish • Insured Nationwide Shipping • Secure Payments • 15-Day Easy Exchange",
   },
   ateliers: [
     {
@@ -177,27 +184,70 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     warrantyText:
       "Lead & nickel-free imitation jewellery with anti-tarnish lacquer coat and 15-day effortless exchange.",
   },
+  seller: {
+    legalName: "KK Jewellery Enterprise (DEVI)",
+    dispatchAddress: "14 Rope Walk Lane, Kala Ghoda, Fort, Mumbai 400001",
+    phone: "+91 33 4000 0000",
+    email: "concierge@devijewels.in",
+    gstin: "19AABCD1234E1Z5",
+  },
 };
 
 const CACHE_KEY = "store_settings:main";
 
+const LEGACY_DEFAULT_ABOUT_TEXT =
+  "Handcrafted gold-plated, American Diamond (CZ), and Kundan imitation jewellery. Anti-tarnish, nickel-free ateliers across Mumbai, New Delhi, and Jaipur.";
+
+function sanitizeStoreUrl(url: string | undefined, fallback: string): string {
+  if (!url) return fallback;
+  const trimmed = url.trim();
+  if (
+    trimmed.startsWith("/") ||
+    /^https?:\/\//i.test(trimmed) ||
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return fallback;
+}
+
 function mergeSettings(partial?: Partial<StoreSettings>): StoreSettings {
   if (!partial) return DEFAULT_STORE_SETTINGS;
+  const mergedFooter = { ...DEFAULT_STORE_SETTINGS.footer, ...(partial.footer || {}) };
+  if (mergedFooter.aboutText === LEGACY_DEFAULT_ABOUT_TEXT) {
+    mergedFooter.aboutText = DEFAULT_STORE_SETTINGS.footer.aboutText;
+  }
   return {
     brand: { ...DEFAULT_STORE_SETTINGS.brand, ...(partial.brand || {}) },
     header: {
       ...DEFAULT_STORE_SETTINGS.header,
       ...(partial.header || {}),
       navLinks: Array.isArray(partial.header?.navLinks)
-        ? partial.header.navLinks.map((nav) =>
-            nav.label?.trim().toUpperCase() === "CONTACT" &&
-            nav.href === "/account/appointments"
-              ? { ...nav, href: "/legal?tab=contact" }
-              : nav
-          )
+        ? partial.header.navLinks.map((nav) => {
+            const rawHref =
+              nav.label?.trim().toUpperCase() === "CONTACT" &&
+              nav.href === "/account/appointments"
+                ? "/legal?tab=contact"
+                : nav.href;
+            return {
+              ...nav,
+              href: sanitizeStoreUrl(rawHref, "/shop"),
+            };
+          })
         : DEFAULT_STORE_SETTINGS.header.navLinks,
     },
-    hero: { ...DEFAULT_STORE_SETTINGS.hero, ...(partial.hero || {}) },
+    hero: {
+      ...DEFAULT_STORE_SETTINGS.hero,
+      ...(partial.hero || {}),
+      ctaHref: sanitizeStoreUrl(
+        partial.hero?.ctaHref,
+        DEFAULT_STORE_SETTINGS.hero.ctaHref
+      ),
+      imageUrl: sanitizeStoreUrl(
+        partial.hero?.imageUrl,
+        DEFAULT_STORE_SETTINGS.hero.imageUrl
+      ),
+    },
     trustStrip: Array.isArray(partial.trustStrip)
       ? partial.trustStrip
       : DEFAULT_STORE_SETTINGS.trustStrip,
@@ -215,13 +265,17 @@ function mergeSettings(partial?: Partial<StoreSettings>): StoreSettings {
       ...DEFAULT_STORE_SETTINGS.sections,
       ...(partial.sections || {}),
     },
-    footer: { ...DEFAULT_STORE_SETTINGS.footer, ...(partial.footer || {}) },
+    footer: mergedFooter,
     ateliers: Array.isArray(partial.ateliers)
       ? partial.ateliers
       : DEFAULT_STORE_SETTINGS.ateliers,
     commerce: {
       ...DEFAULT_STORE_SETTINGS.commerce,
       ...(partial.commerce || {}),
+    },
+    seller: {
+      ...DEFAULT_STORE_SETTINGS.seller,
+      ...(partial.seller || {}),
     },
   };
 }
@@ -261,6 +315,7 @@ export async function updateStoreSettings(
     sections: { ...current.sections, ...(next.sections || {}) },
     footer: { ...current.footer, ...(next.footer || {}) },
     commerce: { ...current.commerce, ...(next.commerce || {}) },
+    seller: { ...current.seller, ...(next.seller || {}) },
   });
 
   await prisma.storeSetting.upsert({

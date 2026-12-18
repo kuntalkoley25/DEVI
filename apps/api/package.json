@@ -23,7 +23,7 @@
     "ioredis": "^5.4.2",
     "jsonwebtoken": "^9.0.2",
     "pdfkit": "^0.16.0",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261208.1",
@@ -39,7 +39,7 @@
     "supertest": "^7.0.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8",
+    "vitest": "^5.1.2",
     "wrangler": "^4.173.1"
   }
 }

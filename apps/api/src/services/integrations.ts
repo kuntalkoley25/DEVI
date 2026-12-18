@@ -8,7 +8,6 @@ export interface RazorpayOrderResult {
   currency: string;
   keyId: string;
   sandboxMode: boolean;
-  sandboxSignatureHint?: string;
 }
 
 export async function createRazorpayOrder(params: {
@@ -57,10 +56,6 @@ export async function createRazorpayOrder(params: {
     currency: "INR",
     keyId: "rzp_test_devi_atelier",
     sandboxMode: true,
-    sandboxSignatureHint: computeHmacSha256(
-      `${razorpayOrderId}|pay_sandbox`,
-      config.razorpayWebhookSecret
-    ),
   };
 }
 

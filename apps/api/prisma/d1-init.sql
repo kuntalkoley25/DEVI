@@ -1,4 +1,4 @@
-﻿-- CreateTable
+-- CreateTable
 CREATE TABLE "users" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT NOT NULL,
@@ -8,6 +8,14 @@ CREATE TABLE "users" (
     "role" TEXT NOT NULL DEFAULT 'customer',
     "pan_number" TEXT,
     "pan_last4" TEXT,
+    "totp_secret_enc" TEXT,
+    "mfa_enabled" BOOLEAN NOT NULL DEFAULT false,
+    "date_of_birth" DATETIME,
+    "is_age_verified" BOOLEAN NOT NULL DEFAULT false,
+    "parental_consent_status" TEXT NOT NULL DEFAULT 'NOT_REQUIRED',
+    "guardian_email" TEXT,
+    "marketing_opt_in" BOOLEAN NOT NULL DEFAULT false,
+    "unsubscribed_at" DATETIME,
     "tier" TEXT NOT NULL DEFAULT 'Gold Elite',
     "reward_points" INTEGER NOT NULL DEFAULT 0,
     "member_since" INTEGER NOT NULL DEFAULT 2026,
@@ -124,9 +132,22 @@ CREATE TABLE "orders" (
     "gst_amount" REAL NOT NULL,
     "discount_amount" REAL NOT NULL DEFAULT 0,
     "gift_wrap_amount" REAL NOT NULL DEFAULT 0,
+    "shipping_charge" REAL NOT NULL DEFAULT 0,
+    "cod_fee" REAL NOT NULL DEFAULT 0,
+    "payment_method" TEXT NOT NULL DEFAULT 'PREPAID',
+    "payment_status" TEXT NOT NULL DEFAULT 'PENDING',
     "promo_code" TEXT,
     "total_amount" REAL NOT NULL,
     "status" TEXT NOT NULL DEFAULT 'pending',
+    "awb_number" TEXT,
+    "shipment_id" TEXT,
+    "courier_name" TEXT,
+    "shipping_status" TEXT NOT NULL DEFAULT 'PENDING',
+    "label_url" TEXT,
+    "estimated_delivery_date" DATETIME,
+    "pickup_scheduled_at" DATETIME,
+    "delivered_at" DATETIME,
+    "last_synced_at" DATETIME,
     "price_lock_expires_at" DATETIME,
     "stock_released" BOOLEAN NOT NULL DEFAULT false,
     "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -179,6 +200,20 @@ CREATE TABLE "shipments" (
 );
 
 -- CreateTable
+CREATE TABLE "shipment_tracking_events" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "order_id" TEXT NOT NULL,
+    "awb_number" TEXT NOT NULL,
+    "status" TEXT NOT NULL,
+    "location" TEXT NOT NULL,
+    "remarks" TEXT,
+    "event_time" DATETIME NOT NULL,
+    "raw_payload" TEXT,
+    "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "shipment_tracking_events_order_id_fkey" FOREIGN KEY ("order_id") REFERENCES "orders" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
 CREATE TABLE "otp_sessions" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "identifier" TEXT NOT NULL,
@@ -222,10 +257,16 @@ CREATE TABLE "return_requests" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "order_id" TEXT NOT NULL,
     "user_id" TEXT NOT NULL,
-    "type" TEXT NOT NULL,
+    "type" TEXT NOT NULL DEFAULT 'return',
     "reason" TEXT NOT NULL,
-    "status" TEXT NOT NULL DEFAULT 'Under Review',
+    "status" TEXT NOT NULL DEFAULT 'REQUESTED',
+    "reverse_awb_number" TEXT,
+    "reverse_label_url" TEXT,
+    "reverse_shipment_id" TEXT,
+    "reverse_courier_name" TEXT,
+    "admin_notes" TEXT,
     "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "return_requests_order_id_fkey" FOREIGN KEY ("order_id") REFERENCES "orders" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "return_requests_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -263,6 +304,10 @@ CREATE UNIQUE INDEX "wishlists_user_id_product_id_key" ON "wishlists"("user_id",
 
 -- CreateIndex
 CREATE UNIQUE INDEX "orders_order_number_key" ON "orders"("order_number");
+CREATE UNIQUE INDEX "orders_awb_number_key" ON "orders"("awb_number");
+CREATE INDEX "orders_shipping_status_idx" ON "orders"("shipping_status");
+CREATE INDEX "shipment_tracking_events_order_id_event_time_idx" ON "shipment_tracking_events"("order_id", "event_time");
+CREATE INDEX "shipment_tracking_events_awb_number_event_time_idx" ON "shipment_tracking_events"("awb_number", "event_time");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "payments_idempotency_key_key" ON "payments"("idempotency_key");

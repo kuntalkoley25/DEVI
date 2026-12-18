@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
 import { z } from "zod";
+import { config } from "../config";
 import { prisma } from "../db";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
 import { rateLimit } from "../middleware/rateLimit";
@@ -16,24 +17,32 @@ import {
   verifyRazorpaySignature,
   verifyWebhookSignature,
 } from "../utils/crypto";
+import { calculateCheckoutShipping } from "../services/shipping";
 
 export const checkoutRouter = Router();
 
 const initiateSchema = z.object({
   addressId: z.string().optional(),
   shippingAddress: z
-    .object({
-      fullName: z.string().min(2),
-      phone: z.string().min(10),
-      line1: z.string().min(4),
-      line2: z.string().optional(),
-      city: z.string().min(2),
-      state: z.string().min(2),
-      pincode: z.string().regex(/^[1-9][0-9]{5}$/),
-    })
+    .preprocess((val) => {
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        const v = val as Record<string, unknown>;
+        return { ...v, line2: v.line2 ?? v.landmark ?? "" };
+      }
+      return val;
+    }, z.object({
+      fullName: z.string().trim().min(2, "Full name is required"),
+      phone: z.string().trim().min(10, "Valid 10-digit mobile number is required"),
+      line1: z.string().trim().min(4, "Address Line 1 is required"),
+      line2: z.string().trim().min(2, "Nearest landmark is required"),
+      city: z.string().trim().min(2, "City is required"),
+      state: z.string().trim().min(2, "State is required"),
+      pincode: z.string().trim().regex(/^[1-9][0-9]{5}$/, "Valid 6-digit PIN required"),
+    }))
     .optional(),
   promoCode: z.string().optional(),
   giftWrap: z.boolean().default(true),
+  paymentMethod: z.enum(["PREPAID", "COD"]).default("PREPAID"),
   idempotencyKey: z.string().min(8).optional(),
 });
 
@@ -84,16 +93,42 @@ checkoutRouter.post(
     }
 
     const userId = req.user!.sub;
+    const accountUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        isAgeVerified: true,
+        parentalConsentStatus: true,
+        dateOfBirth: true,
+      },
+    });
+    if (
+      accountUser &&
+      (accountUser.parentalConsentStatus === "PENDING" ||
+        accountUser.parentalConsentStatus === "BLOCKED" ||
+        (accountUser.dateOfBirth && !accountUser.isAgeVerified))
+    ) {
+      res.status(403).json({
+        error:
+          "Age verification or verifiable parental consent is required under India DPDP Act 2023 before placing an order.",
+        requiresAgeVerification: true,
+      });
+      return;
+    }
+
     const idempotencyKey =
       parsed.data.idempotencyKey ||
       `idem_${userId.slice(0, 8)}_${crypto.randomBytes(8).toString("hex")}`;
 
-    // Idempotency guard: if payment with this key already exists, return existing order
+    // Idempotency guard: if payment with this key already exists for THIS user, return existing order
     const existingPayment = await prisma.payment.findUnique({
       where: { idempotencyKey },
       include: { order: true },
     });
     if (existingPayment) {
+      if (existingPayment.order.userId !== userId) {
+        res.status(409).json({ error: "Idempotency key conflict" });
+        return;
+      }
       res.json({
         orderId: existingPayment.orderId,
         orderNumber: existingPayment.order.orderNumber,
@@ -101,8 +136,8 @@ checkoutRouter.post(
         amount: existingPayment.amount,
         amountPaise: Math.round(existingPayment.amount * 100),
         currency: "INR",
-        keyId: "rzp_test_devi_atelier",
-        sandboxMode: true,
+        keyId: config.razorpayKeyId || "rzp_test_devi_atelier",
+        sandboxMode: !(config.razorpayKeyId && config.razorpayKeySecret),
         priceLockExpiresAt: existingPayment.order.priceLockExpiresAt,
       });
       return;
@@ -110,16 +145,47 @@ checkoutRouter.post(
 
     // Resolve shipping address
     let resolvedAddress = parsed.data.shippingAddress;
+    if (resolvedAddress && !parsed.data.addressId) {
+      const existingCount = await prisma.address.count({ where: { userId } });
+      const duplicate = await prisma.address.findFirst({
+        where: {
+          userId,
+          line1: resolvedAddress.line1,
+          pincode: resolvedAddress.pincode,
+        },
+      });
+      if (!duplicate) {
+        await prisma.address.create({
+          data: {
+            userId,
+            fullName: resolvedAddress.fullName,
+            phone: resolvedAddress.phone,
+            line1: resolvedAddress.line1,
+            line2: resolvedAddress.line2,
+            city: resolvedAddress.city,
+            state: resolvedAddress.state,
+            pincode: resolvedAddress.pincode,
+            isDefault: existingCount === 0,
+          },
+        });
+      }
+    }
     if (!resolvedAddress && parsed.data.addressId) {
       const addr = await prisma.address.findFirst({
         where: { id: parsed.data.addressId, userId },
       });
       if (addr) {
+        if (!addr.line2 || addr.line2.trim().length < 2) {
+          res.status(400).json({
+            error: "Please add your nearest landmark to this delivery address before continuing.",
+          });
+          return;
+        }
         resolvedAddress = {
           fullName: addr.fullName,
           phone: addr.phone,
           line1: addr.line1,
-          line2: addr.line2 ?? undefined,
+          line2: addr.line2.trim(),
           city: addr.city,
           state: addr.state,
           pincode: addr.pincode,
@@ -132,11 +198,17 @@ checkoutRouter.post(
         orderBy: [{ isDefault: "desc" }],
       });
       if (defaultAddr) {
+        if (!defaultAddr.line2 || defaultAddr.line2.trim().length < 2) {
+          res.status(400).json({
+            error: "Please add your nearest landmark to your saved delivery address before continuing.",
+          });
+          return;
+        }
         resolvedAddress = {
           fullName: defaultAddr.fullName,
           phone: defaultAddr.phone,
           line1: defaultAddr.line1,
-          line2: defaultAddr.line2 ?? undefined,
+          line2: defaultAddr.line2.trim(),
           city: defaultAddr.city,
           state: defaultAddr.state,
           pincode: defaultAddr.pincode,
@@ -144,7 +216,7 @@ checkoutRouter.post(
       }
     }
     if (!resolvedAddress) {
-      res.status(400).json({ error: "Please select or add a delivery address." });
+      res.status(400).json({ error: "Please select or add a delivery address with your nearest landmark." });
       return;
     }
 
@@ -215,10 +287,46 @@ checkoutRouter.post(
       }
     }
 
-    const totalAmount = Math.max(
+    const preShippingTotal = Math.max(
       0,
       subtotal + gstAmount + giftWrapAmount - discountAmount
     );
+
+    const paymentMethod = parsed.data.paymentMethod;
+    const totalWeightGrams = Math.max(
+      150,
+      Math.round(
+        computedLines.reduce(
+          (acc, l) => acc + Math.max(10, Number(l.variant.grossWeightG || 20)) * l.cartItem.quantity,
+          0
+        )
+      )
+    );
+
+    const shippingCalc = await calculateCheckoutShipping({
+      deliveryPincode: resolvedAddress.pincode,
+      weightGrams: totalWeightGrams,
+      subtotal,
+      paymentMethod,
+    });
+
+    if (!shippingCalc.serviceable) {
+      res.status(400).json({
+        error: `Delivery is currently not serviceable for PIN code ${resolvedAddress.pincode}.`,
+      });
+      return;
+    }
+
+    if (paymentMethod === "COD" && !shippingCalc.codAvailable) {
+      res.status(400).json({
+        error: `Cash on Delivery is unavailable for PIN code ${resolvedAddress.pincode}. Please select UPI / Card / Prepaid.`,
+      });
+      return;
+    }
+
+    const shippingCharge = shippingCalc.appliedShippingFee;
+    const codFee = paymentMethod === "COD" ? shippingCalc.appliedCodFee : 0;
+    const totalAmount = Math.max(0, preShippingTotal + shippingCharge + codFee);
 
     // PRD §3.1 Statutory PAN verification check for >= ₹2,00,000
     if (totalAmount >= 200000) {
@@ -279,9 +387,18 @@ checkoutRouter.post(
             gstAmount,
             discountAmount,
             giftWrapAmount,
+            shippingCharge,
+            codFee,
+            paymentMethod,
+            paymentStatus: "PENDING",
+            courierName: shippingCalc.courierName,
+            shippingStatus: paymentMethod === "COD" ? "PACKED" : "PENDING",
+            estimatedDeliveryDate: new Date(
+              Date.now() + Math.max(1, shippingCalc.estimatedDays || 4) * 86_400_000
+            ),
             promoCode: appliedPromo,
             totalAmount,
-            status: "pending",
+            status: paymentMethod === "COD" ? "paid" : "pending",
             priceLockExpiresAt,
             items: {
               create: computedLines.map((line) => ({
@@ -297,8 +414,63 @@ checkoutRouter.post(
           },
         });
 
+        if (paymentMethod === "COD") {
+          await tx.shipment.create({
+            data: {
+              orderId: order.id,
+              courierName: shippingCalc.courierName,
+              status: "PACKED",
+              statusDetail:
+                "COD Order confirmed at KK Jewellery Enterprise atelier. Ready for AWB generation.",
+              estimatedDelivery: shippingCalc.estimatedDeliveryDate,
+              checkpointsJson: JSON.stringify([
+                {
+                  step: "Order Placed",
+                  date: new Date().toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
+                  completed: true,
+                },
+                { step: "Packed at Atelier", date: "", completed: false, active: true },
+                { step: "Shipped", date: "", completed: false },
+                { step: "Out for Delivery", date: "", completed: false },
+                { step: "Delivered", date: "", completed: false },
+              ]),
+            },
+          });
+          await tx.cartItem.deleteMany({ where: { userId } });
+          await tx.user.update({
+            where: { id: userId },
+            data: { rewardPoints: { increment: Math.round(totalAmount / 100) } },
+          });
+        }
+
         return order;
       });
+
+      if (paymentMethod === "COD") {
+        await prisma.payment.create({
+          data: {
+            orderId: createdOrder.id,
+            razorpayOrderId: `COD_${createdOrder.orderNumber.replace("#", "")}`,
+            amount: totalAmount,
+            status: "created",
+            idempotencyKey,
+          },
+        });
+
+        res.status(201).json({
+          orderId: createdOrder.id,
+          orderNumber: createdOrder.orderNumber,
+          paymentMethod: "COD",
+          codConfirmed: true,
+          amount: totalAmount,
+          shippingCharge,
+          codFee,
+          courierName: shippingCalc.courierName,
+          estimatedDeliveryDate: shippingCalc.estimatedDeliveryDate,
+          currency: "INR",
+        });
+        return;
+      }
 
       const rzpOrder = await createRazorpayOrder({
         amountInr: totalAmount,
@@ -333,7 +505,9 @@ checkoutRouter.post(
         res.status(409).json({ error: msg.replace("INSUFFICIENT_STOCK:", "") });
         return;
       }
-      res.status(500).json({ error: msg });
+      res.status(500).json({
+        error: config.isProduction ? "Could not complete checkout. Please try again." : msg,
+      });
     }
   }
 );
@@ -341,6 +515,7 @@ checkoutRouter.post(
 checkoutRouter.post(
   "/checkout/verify",
   requireAuth,
+  rateLimit("checkout-verify", 30, 60),
   async (req: AuthenticatedRequest, res: Response) => {
     const schema = z.object({
       orderId: z.string().min(1),
@@ -356,12 +531,24 @@ checkoutRouter.post(
     }
 
     const { orderId, razorpayOrderId, razorpayPaymentId } = parsed.data;
+    const isLiveRazorpayConfigured = Boolean(
+      config.razorpayKeyId && config.razorpayKeySecret
+    );
+    const allowSandbox =
+      !isLiveRazorpayConfigured &&
+      (!config.isProduction || process.env.ALLOW_SANDBOX_CHECKOUT === "true");
+
+    if (parsed.data.sandboxConfirm && !parsed.data.razorpaySignature && !allowSandbox) {
+      res.status(403).json({ error: "Sandbox payment bypass is disabled in live mode" });
+      return;
+    }
+
     const signature =
-      parsed.data.sandboxConfirm && !parsed.data.razorpaySignature
+      parsed.data.sandboxConfirm && !parsed.data.razorpaySignature && allowSandbox
         ? generateSandboxRazorpaySignature(razorpayOrderId, razorpayPaymentId)
         : parsed.data.razorpaySignature || "";
 
-    if (!verifyRazorpaySignature(razorpayOrderId, razorpayPaymentId, signature)) {
+    if (!signature || !verifyRazorpaySignature(razorpayOrderId, razorpayPaymentId, signature)) {
       res.status(400).json({ error: "Invalid Razorpay HMAC signature" });
       return;
     }
@@ -371,6 +558,14 @@ checkoutRouter.post(
     });
     if (!order) {
       res.status(404).json({ error: "Order not found" });
+      return;
+    }
+
+    const paymentRecord = await prisma.payment.findFirst({
+      where: { orderId: order.id, razorpayOrderId },
+    });
+    if (!paymentRecord) {
+      res.status(400).json({ error: "Payment record does not match order" });
       return;
     }
 
@@ -390,7 +585,11 @@ checkoutRouter.post(
       });
       await tx.order.update({
         where: { id: order.id },
-        data: { status: "paid" },
+        data: {
+          status: "paid",
+          paymentStatus: "PAID",
+          shippingStatus: "PACKED",
+        },
       });
       await tx.shipment.create({
         data: {
@@ -440,12 +639,14 @@ checkoutRouter.post(
 
 checkoutRouter.post(
   "/payments/razorpay-webhook",
+  rateLimit("razorpay-webhook", 60, 60),
   async (req: Request, res: Response) => {
     const signature = String(req.headers["x-razorpay-signature"] || "");
     const rawBody =
-      typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+      (req as Request & { rawBody?: string }).rawBody ||
+      (typeof req.body === "string" ? req.body : undefined);
 
-    if (!signature || !verifyWebhookSignature(rawBody, signature)) {
+    if (!rawBody || !signature || !verifyWebhookSignature(rawBody, signature)) {
       res.status(401).json({ error: "Invalid webhook HMAC-SHA256 signature" });
       return;
     }
@@ -492,7 +693,11 @@ checkoutRouter.post(
         });
         await tx.order.update({
           where: { id: payment.orderId },
-          data: { status: "paid" },
+          data: {
+            status: "paid",
+            paymentStatus: "PAID",
+            shippingStatus: "PACKED",
+          },
         });
       });
     } else if (event === "payment.failed") {

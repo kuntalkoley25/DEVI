@@ -7,7 +7,6 @@ import { ArrowRight, Check, Sparkles } from "lucide-react";
 import { StorefrontHeader } from "@/components/StorefrontHeader";
 import { StorefrontFooter } from "@/components/StorefrontFooter";
 import { AccountSidebar } from "@/components/AccountSidebar";
-import { BespokeModal } from "@/components/BespokeModal";
 import { apiFetch, formatINR } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 
@@ -33,7 +32,6 @@ export default function AccountDashboardPage() {
   const { user, loading: authLoading, firebaseUser, emailVerified, resendVerificationEmail } = useAuth();
   const router = useRouter();
   const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [bespokeOpen, setBespokeOpen] = useState(false);
   const [verifySent, setVerifySent] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState("");
 
@@ -69,7 +67,7 @@ export default function AccountDashboardPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F0]">
-      <StorefrontHeader onOpenBespoke={() => setBespokeOpen(true)} />
+      <StorefrontHeader />
 
       <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-7">
         {/* Breadcrumb */}
@@ -98,7 +96,10 @@ export default function AccountDashboardPage() {
               </p>
             </div>
 
-            {(firebaseUser && !emailVerified) || user.phone.startsWith("g-") ? (
+            {(firebaseUser && !emailVerified) ||
+            user.phone.startsWith("g-") ||
+            user.addresses.length === 0 ||
+            user.addresses.some((a) => !a.line2 || a.line2.trim().length < 2) ? (
               <div className="devi-card p-4 bg-[#FDF9F0] border-[#D4B475]/50 flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs text-[#4B4237] space-y-1">
                   {firebaseUser && !emailVerified && (
@@ -116,6 +117,19 @@ export default function AccountDashboardPage() {
                         Account Settings
                       </Link>{" "}
                       for delivery alerts.
+                    </p>
+                  )}
+                  {(user.addresses.length === 0 ||
+                    user.addresses.some((a) => !a.line2 || a.line2.trim().length < 2)) && (
+                    <p>
+                      <strong className="text-[#1F1A14]">Save your delivery address:</strong>{" "}
+                      {user.addresses.length === 0
+                        ? "Add your delivery address with your nearest landmark in "
+                        : "Add your nearest landmark to your saved address in "}
+                      <Link href="/account/addresses" className="font-semibold text-[#8B6D38] underline">
+                        Addresses &amp; Billing
+                      </Link>
+                      .
                     </p>
                   )}
                 </div>
@@ -336,21 +350,19 @@ export default function AccountDashboardPage() {
                   <strong>Elite Gold Benefit:</strong> Complimentary annual jewelry cleaning and certified appraisal.
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setBespokeOpen(true)}
-                className="font-semibold text-[#8B6D38] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              <Link
+                href="/legal?tab=contact"
+                className="font-semibold text-[#8B6D38] hover:underline inline-flex items-center gap-1"
               >
-                <span>Book Private Atelier Appointment</span>
+                <span>Contact Client Concierge</span>
                 <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              </Link>
             </div>
           </div>
         </div>
       </main>
 
       <StorefrontFooter />
-      <BespokeModal open={bespokeOpen} onClose={() => setBespokeOpen(false)} />
     </div>
   );
 }

@@ -6,8 +6,9 @@ import {
   optionalAuth,
   requireAuth,
 } from "../middleware/auth";
-import { checkPincodeServiceability } from "../services/integrations";
+import { rateLimit } from "../middleware/rateLimit";
 import { generateGstInvoicePdf } from "../services/invoice";
+import { shippingConfig } from "../services/shipping";
 
 export const ordersRouter = Router();
 
@@ -29,9 +30,38 @@ function serializeOrder(o: {
   discountAmount: number;
   giftWrapAmount: number;
   promoCode: string | null;
+  shippingCharge?: number;
+  codFee?: number;
+  paymentMethod?: string;
+  paymentStatus?: string;
+  awbNumber?: string | null;
+  shipmentId?: string | null;
+  courierName?: string | null;
+  shippingStatus?: string;
+  labelUrl?: string | null;
+  estimatedDeliveryDate?: Date | null;
+  pickupScheduledAt?: Date | null;
+  deliveredAt?: Date | null;
+  lastSyncedAt?: Date | null;
   totalAmount: number;
   status: string;
   createdAt: Date;
+  trackingEvents?: Array<{
+    id: string;
+    status: string;
+    location: string;
+    remarks: string | null;
+    eventTime: Date;
+  }>;
+  returnRequests?: Array<{
+    id: string;
+    type: string;
+    reason: string;
+    status: string;
+    reverseAwbNumber: string | null;
+    reverseLabelUrl: string | null;
+    createdAt: Date;
+  }>;
   items: Array<{
     id: string;
     quantity: number;
@@ -78,9 +108,24 @@ function serializeOrder(o: {
     discountAmount: o.discountAmount,
     giftWrapAmount: o.giftWrapAmount,
     promoCode: o.promoCode,
+    shippingCharge: o.shippingCharge ?? 0,
+    codFee: o.codFee ?? 0,
+    paymentMethod: o.paymentMethod ?? "PREPAID",
+    paymentStatus: o.paymentStatus ?? "PENDING",
+    awbNumber: o.awbNumber ?? null,
+    shipmentId: o.shipmentId ?? null,
+    courierName: o.courierName ?? null,
+    shippingStatus: o.shippingStatus ?? "PENDING",
+    labelUrl: o.labelUrl ?? null,
+    estimatedDeliveryDate: o.estimatedDeliveryDate ?? null,
+    pickupScheduledAt: o.pickupScheduledAt ?? null,
+    deliveredAt: o.deliveredAt ?? null,
+    lastSyncedAt: o.lastSyncedAt ?? null,
     totalAmount: o.totalAmount,
     status: o.status,
     createdAt: o.createdAt,
+    trackingEvents: o.trackingEvents || [],
+    returnRequests: o.returnRequests || [],
     items: o.items.map((item) => {
       const media = safeJsonParse<string[]>(item.variant.mediaUrls, []);
       return {
@@ -138,6 +183,8 @@ ordersRouter.get(
           },
         },
         shipments: true,
+        trackingEvents: { orderBy: { eventTime: "asc" } },
+        returnRequests: { orderBy: { createdAt: "desc" } },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -182,6 +229,8 @@ ordersRouter.get(
         items: { include: { variant: { include: { product: true } } } },
         shipments: true,
         payments: true,
+        trackingEvents: { orderBy: { eventTime: "asc" } },
+        returnRequests: { orderBy: { createdAt: "desc" } },
       },
     });
 
@@ -296,22 +345,56 @@ ordersRouter.get(
 ordersRouter.post(
   "/orders/:id/return-request",
   requireAuth,
+  rateLimit("return-request", 10, 60),
   async (req: AuthenticatedRequest, res: Response) => {
     const schema = z.object({
-      type: z.enum(["exchange", "buyback", "repair"]),
-      reason: z.string().min(5),
+      type: z.enum(["return", "exchange", "buyback", "repair"]).default("return"),
+      reason: z.string().trim().min(5).max(500),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: "Provide request type and reason." });
+      res.status(400).json({ error: "Provide a valid return reason (minimum 5 characters)." });
       return;
     }
 
     const order = await prisma.order.findFirst({
       where: { id: String(req.params.id), userId: req.user!.sub },
+      include: { returnRequests: true },
     });
     if (!order) {
       res.status(404).json({ error: "Order not found" });
+      return;
+    }
+
+    const isDelivered =
+      order.status === "delivered" || order.shippingStatus === "DELIVERED";
+    if (!isDelivered) {
+      res.status(400).json({
+        error: "Return / reverse pickup requests can only be submitted once the order is DELIVERED.",
+      });
+      return;
+    }
+
+    const windowDays = shippingConfig.returnWindowDays;
+    const referenceDate = order.deliveredAt || order.createdAt;
+    const daysSinceDelivery =
+      (Date.now() - new Date(referenceDate).getTime()) / 86_400_000;
+    if (daysSinceDelivery > windowDays) {
+      res.status(400).json({
+        error: `The ${windowDays}-day return window for this order has expired.`,
+      });
+      return;
+    }
+
+    const existingOpen = order.returnRequests.find((r) =>
+      ["REQUESTED", "APPROVED", "REVERSE_PICKUP_SCHEDULED", "Under Review"].includes(
+        r.status
+      )
+    );
+    if (existingOpen) {
+      res.status(409).json({
+        error: "A return or reverse pickup request is already active for this order.",
+      });
       return;
     }
 
@@ -321,25 +404,13 @@ ordersRouter.post(
         userId: req.user!.sub,
         type: parsed.data.type,
         reason: parsed.data.reason,
+        status: "REQUESTED",
       },
     });
 
     res.status(201).json(rr);
   }
 );
-
-ordersRouter.get("/shipping/serviceability", (req: Request, res: Response) => {
-  const pincode = String(req.query.pincode || "");
-  const result = checkPincodeServiceability(pincode);
-  if (!result.serviceable) {
-    res.status(400).json({
-      ...result,
-      error: "Please enter a valid 6-digit Indian PIN code.",
-    });
-    return;
-  }
-  res.json(result);
-});
 
 ordersRouter.get(
   "/appointments",
@@ -356,15 +427,16 @@ ordersRouter.get(
 ordersRouter.post(
   "/appointments",
   optionalAuth,
+  rateLimit("appointments", 10, 60),
   async (req: AuthenticatedRequest, res: Response) => {
     const schema = z.object({
-      customerName: z.string().min(2),
-      customerPhone: z.string().min(10),
-      customerEmail: z.string().email().optional().or(z.literal("")),
-      productId: z.string().optional(),
-      preferredDate: z.string().min(4),
-      atelierCity: z.string().default("Mumbai Flagship Atelier"),
-      notes: z.string().optional(),
+      customerName: z.string().trim().min(2).max(100),
+      customerPhone: z.string().trim().min(10).max(16),
+      customerEmail: z.string().trim().email().optional().or(z.literal("")),
+      productId: z.string().max(64).optional(),
+      preferredDate: z.string().trim().min(4).max(40),
+      atelierCity: z.string().trim().max(80).default("Mumbai Flagship Atelier"),
+      notes: z.string().trim().max(500).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {

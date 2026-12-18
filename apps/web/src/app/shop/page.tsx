@@ -3,19 +3,13 @@
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Heart, SlidersHorizontal, Sparkles, MapPin, Navigation, Loader2, ChevronDown } from "lucide-react";
+import { Heart, SlidersHorizontal, Sparkles, ChevronDown } from "lucide-react";
 import { StorefrontHeader } from "@/components/StorefrontHeader";
 import { StorefrontFooter } from "@/components/StorefrontFooter";
 import { ProductImageSlider } from "@/components/ProductImageSlider";
 import { apiFetch, formatINR } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useStoreSettings } from "@/context/StoreSettingsContext";
-import {
-  DetectedLocation,
-  detectExactLocation,
-  haversineKm,
-  loadSavedLocation,
-} from "@/lib/location";
 
 interface CatalogProduct {
   id: string;
@@ -51,41 +45,31 @@ function ShopContent() {
   const [rates, setRates] = useState<MetalRateItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [wishlistIds, setWishlistIds] = useState<Set<string>>(new Set());
-  const [userLocation, setUserLocation] = useState<DetectedLocation | null>(null);
-  const [locating, setLocating] = useState(false);
-  const [locationError, setLocationError] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   useEffect(() => {
-    setUserLocation(loadSavedLocation());
     apiFetch<{ categories: Array<{ id: string; name: string; slug: string }> }>("/categories")
       .then((res) => setCategoriesList(res.categories || []))
       .catch(() => {});
   }, []);
-
-  const handleDetectAtelierLocation = async () => {
-    setLocationError("");
-    setLocating(true);
-    try {
-      const loc = await detectExactLocation();
-      setUserLocation(loc);
-    } catch (err) {
-      setLocationError(
-        err instanceof Error ? err.message : "Could not detect your exact location."
-      );
-    } finally {
-      setLocating(false);
-    }
-  };
 
   const [category, setCategory] = useState(searchParams.get("category") || "all");
   const [metalType, setMetalType] = useState(searchParams.get("metal_type") || "");
   const [purity, setPurity] = useState(searchParams.get("purity") || "");
   const [occasion, setOccasion] = useState(searchParams.get("occasion") || "");
   const [gemstone, setGemstone] = useState(searchParams.get("gemstone") || "");
-  const [maxPrice, setMaxPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState<number | null>(null);
+  const [sliderMaxPrice, setSliderMaxPrice] = useState<number | null>(null);
+  const [catalogMaxPrice, setCatalogMaxPrice] = useState<number | null>(null);
   const [sort, setSort] = useState("featured");
   const [search, setSearch] = useState(searchParams.get("search") || "");
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setMaxPrice(sliderMaxPrice);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [sliderMaxPrice]);
 
   useEffect(() => {
     setCategory(searchParams.get("category") || "all");
@@ -108,12 +92,19 @@ function ShopContent() {
     if (purity) params.set("purity", purity);
     if (occasion) params.set("occasion", occasion);
     if (gemstone) params.set("gemstone", gemstone);
-    if (maxPrice) params.set("max_price", maxPrice);
+    if (maxPrice !== null) params.set("max_price", String(maxPrice));
     if (search) params.set("search", search);
     if (sort) params.set("sort", sort);
 
-    apiFetch<{ items: CatalogProduct[] }>(`/products?${params.toString()}`)
-      .then((res) => setProducts(res.items))
+    apiFetch<{ items: CatalogProduct[]; priceRange?: { min: number; max: number } }>(
+      `/products?${params.toString()}`
+    )
+      .then((res) => {
+        setProducts(res.items);
+        if (typeof res.priceRange?.max === "number") {
+          setCatalogMaxPrice(res.priceRange.max);
+        }
+      })
       .finally(() => setLoading(false));
   }, [category, metalType, purity, occasion, gemstone, maxPrice, search, sort]);
 
@@ -126,6 +117,7 @@ function ShopContent() {
 
   const toggleWishlist = async (e: React.MouseEvent, productId: string) => {
     e.preventDefault();
+    e.stopPropagation();
     if (!user) {
       router.push("/login");
       return;
@@ -147,15 +139,35 @@ function ShopContent() {
     await refreshUser();
   };
 
+  const hasActiveFilters =
+    category !== "all" ||
+    Boolean(metalType) ||
+    Boolean(purity) ||
+    Boolean(occasion) ||
+    Boolean(gemstone) ||
+    maxPrice !== null ||
+    Boolean(search);
+
+  const resetFilters = () => {
+    setCategory("all");
+    setMetalType("");
+    setPurity("");
+    setOccasion("");
+    setGemstone("");
+    setSliderMaxPrice(null);
+    setMaxPrice(null);
+    setSearch("");
+  };
+
   return (
     <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-8">
       {/* Craft & Plating Finish Rates Ticker */}
-      <div className="devi-soft-card px-4 py-2.5 mb-6 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="devi-soft-card px-4 py-2.5 mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs">
         <span className="inline-flex items-center gap-1.5 font-semibold text-[#8B6D38]">
           <Sparkles className="w-3.5 h-3.5" />
           <span>TODAY&apos;S IMITATION CRAFT &amp; PLATING RATES:</span>
         </span>
-        <div className="flex flex-wrap items-center gap-4 text-[#3A3127]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#3A3127]">
           {rates.slice(0, 5).map((r) => (
             <span key={`${r.metalType}-${r.purity}`}>
               <strong className="capitalize">{r.purity}:</strong>{" "}
@@ -175,6 +187,11 @@ function ShopContent() {
           <span className="inline-flex items-center gap-2">
             <SlidersHorizontal className="w-4 h-4 text-[#8B6D38]" />
             <span>Filter Creations</span>
+            {hasActiveFilters && (
+              <span className="px-2 py-0.5 rounded-full bg-[#F5EAD4] border border-[#DED4BE] text-[10px] font-semibold text-[#8B6D38]">
+                Active
+              </span>
+            )}
           </span>
           <ChevronDown
             className={`w-4 h-4 text-[#8B6D38] transition-transform ${
@@ -187,7 +204,7 @@ function ShopContent() {
         <aside
           className={`${
             filtersOpen ? "block" : "hidden"
-          } lg:block lg:w-64 shrink-0 space-y-5 devi-card p-5 h-fit`}
+          } lg:block lg:w-64 shrink-0 space-y-5 devi-card p-5 h-fit lg:sticky lg:top-24`}
         >
           <div className="flex items-center justify-between border-b border-[#EDE6D6] pb-3">
             <span className="inline-flex items-center gap-2 font-semibold text-sm">
@@ -196,15 +213,7 @@ function ShopContent() {
             </span>
             <button
               type="button"
-              onClick={() => {
-                setCategory("all");
-                setMetalType("");
-                setPurity("");
-                setOccasion("");
-                setGemstone("");
-                setMaxPrice("");
-                setSearch("");
-              }}
+              onClick={resetFilters}
               className="text-xs text-[#8B6D38] hover:underline cursor-pointer"
             >
               Reset
@@ -314,21 +323,60 @@ function ShopContent() {
             </select>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-[#6E6356]">
-              Budget Ceiling
-            </label>
-            <select
-              value={maxPrice}
-              onChange={(e) => setMaxPrice(e.target.value)}
-              className="w-full bg-[#FAF7F0] border border-[#DED4BE] rounded-lg px-3 py-2 text-xs"
-            >
-              <option value="">Any Budget</option>
-              <option value="1000">Under ₹1,000</option>
-              <option value="2500">Under ₹2,500</option>
-              <option value="5000">Under ₹5,000</option>
-            </select>
-          </div>
+          {(() => {
+            const maxSliderLimit = catalogMaxPrice ?? 0;
+            const currentSliderValue =
+              catalogMaxPrice !== null
+                ? Math.min(sliderMaxPrice ?? catalogMaxPrice, catalogMaxPrice)
+                : 0;
+            const sliderPercent =
+              maxSliderLimit > 0
+                ? Math.min(100, Math.max(0, (currentSliderValue / maxSliderLimit) * 100))
+                : 100;
+
+            return (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="price-range-slider"
+                    className="text-xs font-semibold uppercase tracking-wider text-[#6E6356]"
+                  >
+                    Price Range
+                  </label>
+                  <span className="text-xs font-semibold text-[#8B6D38]">
+                    {catalogMaxPrice !== null
+                      ? `${formatINR(0)} – ${formatINR(currentSliderValue)}`
+                      : "Loading..."}
+                  </span>
+                </div>
+                <input
+                  id="price-range-slider"
+                  type="range"
+                  min={0}
+                  max={maxSliderLimit}
+                  step={1}
+                  value={currentSliderValue}
+                  disabled={catalogMaxPrice === null || catalogMaxPrice <= 0}
+                  onChange={(e) => {
+                    const nextVal = Number(e.target.value);
+                    if (catalogMaxPrice !== null && nextVal >= catalogMaxPrice) {
+                      setSliderMaxPrice(null);
+                    } else {
+                      setSliderMaxPrice(nextVal);
+                    }
+                  }}
+                  style={{
+                    background: `linear-gradient(to right, #C5A059 0%, #C5A059 ${sliderPercent}%, #DED4BE ${sliderPercent}%, #DED4BE 100%)`,
+                  }}
+                  className="devi-range-slider"
+                />
+                <div className="flex items-center justify-between text-[11px] text-[#6E6356]">
+                  <span>{formatINR(0)}</span>
+                  <span>{catalogMaxPrice !== null ? formatINR(catalogMaxPrice) : "—"}</span>
+                </div>
+              </div>
+            );
+          })()}
         </aside>
 
         {/* Product Grid */}
@@ -371,11 +419,20 @@ function ShopContent() {
               ))}
             </div>
           ) : products.length === 0 ? (
-            <div className="devi-card p-10 text-center space-y-2">
+            <div className="devi-card p-10 text-center space-y-3">
               <p className="font-serif text-xl">No creations match your filters</p>
               <p className="text-xs text-[#6E6356]">
                 Try clearing a filter to browse all DEVI heritage designs.
               </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="devi-gold-btn px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-6">
@@ -403,7 +460,8 @@ function ShopContent() {
                       <button
                         type="button"
                         onClick={(e) => toggleWishlist(e, item.id)}
-                        className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/90 flex items-center justify-center border border-[#E6DEC8] cursor-pointer"
+                        aria-label="Save to wishlist"
+                        className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-white/90 flex items-center justify-center border border-[#E6DEC8] cursor-pointer"
                       >
                         <Heart
                           className={`w-4 h-4 ${
@@ -435,85 +493,6 @@ function ShopContent() {
               })}
             </div>
           )}
-
-          {/* Atelier Locator Anchor */}
-          <section id="ateliers" className="mt-14 devi-soft-card p-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="font-serif text-2xl font-medium">
-                  {settings.sections.ateliersHeading}
-                </h2>
-                {userLocation && (
-                  <p className="text-xs text-[#6E6356] mt-1">
-                    Showing distances from:{" "}
-                    <span className="font-medium text-[#1F1A14]">
-                      {userLocation.fullAddress}
-                    </span>
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={handleDetectAtelierLocation}
-                disabled={locating}
-                className="devi-gold-btn px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer disabled:opacity-60"
-              >
-                {locating ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Navigation className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {locating ? "Detecting Location..." : "Detect My Exact Location"}
-                </span>
-              </button>
-            </div>
-            {locationError && (
-              <p className="mt-2 text-xs text-[#7A2E2E]">{locationError}</p>
-            )}
-            <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-[#4B4237]">
-              {settings.ateliers.map((atelier) => ({
-                ...atelier,
-                distanceKm: userLocation
-                  ? haversineKm(
-                      userLocation.latitude,
-                      userLocation.longitude,
-                      atelier.latitude,
-                      atelier.longitude
-                    )
-                  : null,
-              }))
-                .sort((a, b) =>
-                  a.distanceKm !== null && b.distanceKm !== null
-                    ? a.distanceKm - b.distanceKm
-                    : 0
-                )
-                .map((atelier, idx) => (
-                  <div
-                    key={atelier.id}
-                    className={`bg-white border rounded-lg p-4 space-y-1 ${
-                      idx === 0 && atelier.distanceKm !== null
-                        ? "border-[#C5A059]"
-                        : "border-[#E6DEC8]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-semibold text-[#8B6D38] inline-flex items-center gap-1">
-                        <MapPin className="w-3.5 h-3.5" /> {atelier.name}
-                      </p>
-                      {atelier.distanceKm !== null && (
-                        <span className="text-[11px] font-semibold text-[#1F1A14]">
-                          {atelier.distanceKm < 1
-                            ? `${Math.round(atelier.distanceKm * 1000)} m`
-                            : `${atelier.distanceKm.toFixed(1)} km`}
-                        </span>
-                      )}
-                    </div>
-                    <p>{atelier.address}</p>
-                  </div>
-                ))}
-            </div>
-          </section>
         </div>
       </div>
     </main>

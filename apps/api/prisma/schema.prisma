@@ -20,9 +20,17 @@ model User {
   phone        String   @unique
   passwordHash String   @map("password_hash")
   role         String   @default("customer") // ENUM: customer, admin
-  panNumberEnc String?  @map("pan_number") // AES-256-GCM encrypted PAN
-  panLast4     String?  @map("pan_last4")
-  tier         String   @default("Gold Elite")
+  panNumberEnc  String?  @map("pan_number") // AES-256-GCM encrypted PAN
+  panLast4      String?  @map("pan_last4")
+  totpSecretEnc         String?   @map("totp_secret_enc")
+  mfaEnabled            Boolean   @default(false) @map("mfa_enabled")
+  dateOfBirth           DateTime? @map("date_of_birth")
+  isAgeVerified         Boolean   @default(false) @map("is_age_verified")
+  parentalConsentStatus String    @default("NOT_REQUIRED") @map("parental_consent_status") // NOT_REQUIRED | PENDING | APPROVED | BLOCKED
+  guardianEmail         String?   @map("guardian_email")
+  marketingOptIn        Boolean   @default(false) @map("marketing_opt_in")
+  unsubscribedAt        DateTime? @map("unsubscribed_at")
+  tier                  String    @default("Gold Elite")
   rewardPoints Int      @default(0) @map("reward_points")
   memberSince  Int      @default(2026) @map("member_since")
   avatarUrl    String?  @map("avatar_url")
@@ -170,27 +178,42 @@ model Wishlist {
 
 // 9. orders
 model Order {
-  id                 String    @id @default(uuid())
-  orderNumber        String    @unique @map("order_number")
-  userId             String    @map("user_id")
-  shippingAddress    String    @map("shipping_address") // JSON snapshot
-  subtotal           Float
-  gstAmount          Float     @map("gst_amount")
-  discountAmount     Float     @default(0) @map("discount_amount")
-  giftWrapAmount     Float     @default(0) @map("gift_wrap_amount")
-  promoCode          String?   @map("promo_code")
-  totalAmount        Float     @map("total_amount")
-  status             String    @default("pending") // ENUM: pending, paid, shipped, delivered, cancelled
-  priceLockExpiresAt DateTime? @map("price_lock_expires_at")
-  stockReleased      Boolean   @default(false) @map("stock_released")
-  createdAt          DateTime  @default(now()) @map("created_at")
+  id                    String    @id @default(uuid())
+  orderNumber           String    @unique @map("order_number")
+  userId                String    @map("user_id")
+  shippingAddress       String    @map("shipping_address") // JSON snapshot
+  subtotal              Float
+  gstAmount             Float     @map("gst_amount")
+  discountAmount        Float     @default(0) @map("discount_amount")
+  giftWrapAmount        Float     @default(0) @map("gift_wrap_amount")
+  shippingCharge        Float     @default(0) @map("shipping_charge")
+  codFee                Float     @default(0) @map("cod_fee")
+  paymentMethod         String    @default("PREPAID") @map("payment_method") // PREPAID | COD
+  paymentStatus         String    @default("PENDING") @map("payment_status") // PENDING | PAID | FAILED
+  promoCode             String?   @map("promo_code")
+  totalAmount           Float     @map("total_amount")
+  status                String    @default("pending") // ENUM: pending, paid, shipped, delivered, cancelled
+  awbNumber             String?   @unique @map("awb_number")
+  shipmentId            String?   @map("shipment_id")
+  courierName           String?   @map("courier_name")
+  shippingStatus        String    @default("PENDING") @map("shipping_status") // PENDING, PACKED, AWB_GENERATED, PICKUP_SCHEDULED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, RTO_INITIATED, RTO_DELIVERED, CANCELLED
+  labelUrl              String?   @map("label_url")
+  estimatedDeliveryDate DateTime? @map("estimated_delivery_date")
+  pickupScheduledAt     DateTime? @map("pickup_scheduled_at")
+  deliveredAt           DateTime? @map("delivered_at")
+  lastSyncedAt          DateTime? @map("last_synced_at")
+  priceLockExpiresAt    DateTime? @map("price_lock_expires_at")
+  stockReleased         Boolean   @default(false) @map("stock_released")
+  createdAt             DateTime  @default(now()) @map("created_at")
 
-  user           User            @relation(fields: [userId], references: [id])
+  user           User                    @relation(fields: [userId], references: [id])
   items          OrderItem[]
   payments       Payment[]
   shipments      Shipment[]
+  trackingEvents ShipmentTrackingEvent[]
   returnRequests ReturnRequest[]
 
+  @@index([shippingStatus])
   @@map("orders")
 }
 
@@ -248,6 +271,24 @@ model Shipment {
   @@map("shipments")
 }
 
+model ShipmentTrackingEvent {
+  id         String   @id @default(uuid())
+  orderId    String   @map("order_id")
+  awbNumber  String   @map("awb_number")
+  status     String
+  location   String
+  remarks    String?
+  eventTime  DateTime @map("event_time")
+  rawPayload String?  @map("raw_payload")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, eventTime])
+  @@index([awbNumber, eventTime])
+  @@map("shipment_tracking_events")
+}
+
 // Supporting Tables for PRD 3.1 & 3.2
 model OtpSession {
   id         String   @id @default(uuid())
@@ -294,13 +335,19 @@ model BespokeAppointment {
 }
 
 model ReturnRequest {
-  id        String   @id @default(uuid())
-  orderId   String   @map("order_id")
-  userId    String   @map("user_id")
-  type      String   // exchange, buyback, repair
-  reason    String
-  status    String   @default("Under Review")
-  createdAt DateTime @default(now()) @map("created_at")
+  id                 String   @id @default(uuid())
+  orderId            String   @map("order_id")
+  userId             String   @map("user_id")
+  type               String   @default("return") // return, exchange, buyback, repair
+  reason             String
+  status             String   @default("REQUESTED") // REQUESTED, APPROVED, REJECTED, REVERSE_PICKUP_SCHEDULED, RETURNED
+  reverseAwbNumber   String?  @map("reverse_awb_number")
+  reverseLabelUrl    String?  @map("reverse_label_url")
+  reverseShipmentId  String?  @map("reverse_shipment_id")
+  reverseCourierName String?  @map("reverse_courier_name")
+  adminNotes         String?  @map("admin_notes")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)

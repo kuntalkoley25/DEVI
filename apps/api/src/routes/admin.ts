@@ -1,4 +1,5 @@
 import { Router, Response } from "express";
+import bcrypt from "bcryptjs";
 import fs from "fs/promises";
 import path from "path";
 import { z } from "zod";
@@ -8,6 +9,8 @@ import {
   requireAdmin,
   requireAuth,
 } from "../middleware/auth";
+import { rateLimit } from "../middleware/rateLimit";
+import { config } from "../config";
 import {
   calculateVariantPricing,
   getActiveMetalRateMap,
@@ -16,13 +19,116 @@ import {
 import { bookShiprocketShipment } from "../services/integrations";
 import { cache } from "../services/cache";
 import {
+  getShippingProvider,
+  SHIPPING_STATUSES,
+  shippingConfig,
+  syncOrderTracking,
+  buildLegacyCheckpoints,
+  DEFAULT_JEWELRY_DIMENSIONS,
+  DEFAULT_JEWELRY_WEIGHT_GRAMS,
+} from "../services/shipping";
+import {
   getStoreSettings,
   updateStoreSettings,
 } from "../services/storeSettings";
+import { generateOrdersDispatchPdf } from "../services/dispatchPdf";
+import { sendEmail } from "../services/email/mailer";
+
+const DOWNLOADED_ORDERS_KEY = "admin:downloaded_orders";
+
+async function getDownloadedOrdersMap(): Promise<Record<string, string>> {
+  const row = await prisma.storeSetting.findUnique({
+    where: { key: DOWNLOADED_ORDERS_KEY },
+  });
+  if (!row?.valueJson) return {};
+  try {
+    const parsed = JSON.parse(row.valueJson) as Record<string, string>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function markOrdersDownloaded(
+  orderIds: string[]
+): Promise<Record<string, string>> {
+  const current = await getDownloadedOrdersMap();
+  const nowIso = new Date().toISOString();
+  let changed = false;
+  for (const id of orderIds) {
+    if (id && !current[id]) {
+      current[id] = nowIso;
+      changed = true;
+    }
+  }
+  if (changed) {
+    await prisma.storeSetting.upsert({
+      where: { key: DOWNLOADED_ORDERS_KEY },
+      update: { valueJson: JSON.stringify(current) },
+      create: { key: DOWNLOADED_ORDERS_KEY, valueJson: JSON.stringify(current) },
+    });
+  }
+  return current;
+}
+
+function parseShippingAddressSafe(raw: string): {
+  fullName?: string;
+  phone?: string;
+  line1?: string;
+  line2?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+} {
+  try {
+    return JSON.parse(raw) as {
+      fullName?: string;
+      phone?: string;
+      line1?: string;
+      line2?: string;
+      city?: string;
+      state?: string;
+      pincode?: string;
+    };
+  } catch {
+    return {};
+  }
+}
+
+function isSafeMediaUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith("/images/") ||
+    /^https?:\/\//i.test(trimmed) ||
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  );
+}
+
+function hasValidImageMagicBytes(buf: Buffer, ext: string): boolean {
+  if (buf.length < 12) return false;
+  if (ext === "png") {
+    return (
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    );
+  }
+  if (ext === "jpg") {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (ext === "webp") {
+    return (
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  return false;
+}
 
 export const adminRouter = Router();
 
-adminRouter.use("/admin", requireAuth, requireAdmin);
+adminRouter.use("/admin", rateLimit("admin", 120, 60), requireAuth, requireAdmin);
 
 adminRouter.patch(
   "/admin/profile",
@@ -31,7 +137,12 @@ adminRouter.patch(
       name: z.string().trim().min(2).max(100).optional(),
       tier: z.string().trim().min(2).max(60).optional(),
       email: z.string().trim().email().optional(),
-      avatarUrl: z.string().trim().min(1).optional(),
+      avatarUrl: z
+        .string()
+        .trim()
+        .min(1)
+        .refine(isSafeMediaUrl, "Invalid avatar URL")
+        .optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -72,7 +183,9 @@ adminRouter.patch(
       });
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : "Failed to update admin profile";
+        !config.isProduction && err instanceof Error
+          ? err.message
+          : "Failed to update admin profile";
       res.status(400).json({ error: message });
     }
   }
@@ -318,6 +431,15 @@ adminRouter.post(
       return;
     }
     const ext = match[1].toLowerCase() === "jpeg" ? "jpg" : match[1].toLowerCase();
+    const fileBuf = Buffer.from(match[2], "base64");
+    if (fileBuf.length === 0 || fileBuf.length > 5 * 1024 * 1024) {
+      res.status(413).json({ error: "Uploaded image must be under 5 MB." });
+      return;
+    }
+    if (!hasValidImageMagicBytes(fileBuf, ext)) {
+      res.status(400).json({ error: "Invalid image file contents." });
+      return;
+    }
     const baseName = parsed.data.filename
       .replace(/\.[^.]+$/, "")
       .toLowerCase()
@@ -333,10 +455,7 @@ adminRouter.post(
     try {
       const imagesDir = path.resolve(__dirname, "../../public/images");
       await fs.mkdir(imagesDir, { recursive: true });
-      await fs.writeFile(
-        path.join(imagesDir, safeName),
-        Buffer.from(match[2], "base64")
-      );
+      await fs.writeFile(path.join(imagesDir, safeName), fileBuf);
       res.status(201).json({ url: `/images/${safeName}` });
     } catch {
       // Serverless / read-only filesystem fallback: return inline base64 data URL
@@ -498,7 +617,7 @@ adminRouter.post(
       isFeatured: z.boolean().default(false),
       isActive: z.boolean().default(true),
       highlights: z.array(z.string()).default([]),
-      specs: z.record(z.string()).default({}),
+      specs: z.record(z.string(), z.string()).default({}),
       variant: z.object({
         sku: z.string().min(2),
         size: z.string().default("Standard"),
@@ -578,7 +697,7 @@ adminRouter.patch(
       isFeatured: z.boolean().optional(),
       isActive: z.boolean().optional(),
       highlights: z.array(z.string()).optional(),
-      specs: z.record(z.string()).optional(),
+      specs: z.record(z.string(), z.string()).optional(),
       variant: z
         .object({
           id: z.string().optional(),
@@ -703,81 +822,604 @@ adminRouter.patch(
 adminRouter.get(
   "/admin/orders",
   async (_req: AuthenticatedRequest, res: Response) => {
-    const orders = await prisma.order.findMany({
-      include: {
-        user: true,
-        items: { include: { variant: { include: { product: true } } } },
-        shipments: true,
-        payments: true,
-      },
-      orderBy: { createdAt: "desc" },
+    const [orders, downloadedMap] = await Promise.all([
+      prisma.order.findMany({
+        include: {
+          user: true,
+          items: { include: { variant: { include: { product: true } } } },
+          shipments: true,
+          payments: true,
+          trackingEvents: { orderBy: { eventTime: "asc" } },
+          returnRequests: true,
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+      getDownloadedOrdersMap(),
+    ]);
+
+    res.json({
+      orders: orders.map((o) => ({
+        ...o,
+        downloadedAt: downloadedMap[o.id] ?? null,
+        parsedShippingAddress: parseShippingAddressSafe(o.shippingAddress),
+      })),
     });
-    res.json({ orders });
+  }
+);
+
+adminRouter.post(
+  "/admin/orders/mark-downloaded",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const schema = z.object({
+      orderIds: z.array(z.string().min(1)).min(1),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Provide at least one orderId" });
+      return;
+    }
+
+    const downloadedMap = await markOrdersDownloaded(parsed.data.orderIds);
+    res.json({ downloadedMap });
+  }
+);
+
+adminRouter.post(
+  "/admin/orders/dispatch-pdf",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const schema = z.object({
+      orderIds: z.array(z.string().min(1)).optional(),
+      dateFrom: z.string().optional(),
+      dateTo: z.string().optional(),
+      dateLabel: z.string().optional(),
+      markDownloaded: z.boolean().optional().default(true),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid export request" });
+      return;
+    }
+
+    const { orderIds, dateFrom, dateTo, markDownloaded } = parsed.data;
+
+    const where: Record<string, unknown> = {};
+    if (orderIds && orderIds.length > 0) {
+      where.id = { in: orderIds };
+    }
+    if (dateFrom || dateTo) {
+      const createdAt: Record<string, Date> = {};
+      if (dateFrom) createdAt.gte = new Date(`${dateFrom}T00:00:00.000Z`);
+      if (dateTo) createdAt.lte = new Date(`${dateTo}T23:59:59.999Z`);
+      where.createdAt = createdAt;
+    }
+
+    const [orders, storeSettings] = await Promise.all([
+      prisma.order.findMany({
+        where,
+        include: {
+          user: true,
+          items: { include: { variant: { include: { product: true } } } },
+          shipments: true,
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+      getStoreSettings(),
+    ]);
+
+    if (orders.length === 0) {
+      res.status(404).json({ error: "No matching orders found to export." });
+      return;
+    }
+
+    if (markDownloaded) {
+      await markOrdersDownloaded(orders.map((o) => o.id));
+    }
+
+    const entries = orders.map((o) => {
+      const addr = parseShippingAddressSafe(o.shippingAddress);
+      const ship = o.shipments[0];
+      const addressLine1 = addr.line1 || "Address unavailable";
+      const landmark = addr.line2 || "";
+      const cityStatePin = [
+        [addr.city, addr.state].filter(Boolean).join(", "),
+        addr.pincode ? `PIN: ${addr.pincode}` : "",
+      ]
+        .filter(Boolean)
+        .join(" — ");
+      const fullAddress = [
+        addressLine1,
+        landmark ? `Landmark: ${landmark}` : "",
+        cityStatePin,
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      return {
+        orderNumber: o.orderNumber,
+        createdAt: o.createdAt,
+        status: o.status,
+        totalAmount: o.totalAmount,
+        awbCode: ship?.awbCode ?? null,
+        courierName: ship?.courierName ?? null,
+        customerName: addr.fullName || o.user.name,
+        contactNumber: addr.phone || o.user.phone,
+        addressLine1,
+        landmark,
+        cityStatePin: cityStatePin || "India",
+        fullAddress,
+        items: o.items.map((it) => ({
+          name: it.variant.product.name,
+          sku: it.variant.sku,
+          size: it.variant.size,
+          quantity: it.quantity,
+        })),
+      };
+    });
+
+    const pdf = await generateOrdersDispatchPdf(entries, {
+      ...storeSettings.seller,
+      hsnCode: storeSettings.commerce.hsnCode || "7117",
+    });
+    const filenameDate = dateFrom || new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="DEVI-Shipping-Labels-${filenameDate}.pdf"`
+    );
+    res.send(pdf);
   }
 );
 
 adminRouter.post(
   "/admin/orders/:id/ship",
   async (req: AuthenticatedRequest, res: Response) => {
+    const schema = z.object({
+      weightGrams: z.number().positive().max(25000).optional(),
+      dimensions: z
+        .object({
+          lengthCm: z.number().positive().max(100),
+          breadthCm: z.number().positive().max(100),
+          heightCm: z.number().positive().max(100),
+        })
+        .optional(),
+      force: z.boolean().optional().default(false),
+    });
+
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid parcel dimensions or weight." });
+      return;
+    }
+
     const order = await prisma.order.findUnique({
       where: { id: String(req.params.id) },
-      include: { shipments: true },
+      include: {
+        user: true,
+        items: { include: { variant: { include: { product: true } } } },
+        shipments: true,
+      },
     });
     if (!order) {
       res.status(404).json({ error: "Order not found" });
       return;
     }
 
-    const booking = await bookShiprocketShipment(order.orderNumber);
-    const checkpoints = [
-      { step: "Order Placed", date: "Dec 12", completed: true },
-      { step: "Handcrafted & Verified", date: "Dec 13", completed: true },
-      { step: "Dispatched from Atelier", date: "Dec 13", completed: true },
-      {
-        step: "In Transit",
-        sub: "(Mumbai Hub)",
-        completed: false,
-        active: true,
+    if (order.status === "cancelled" || order.shippingStatus === "CANCELLED") {
+      res.status(400).json({ error: "Cannot generate AWB for a cancelled order." });
+      return;
+    }
+
+    const isEligibleState =
+      order.shippingStatus === "PACKED" ||
+      order.shippingStatus === "CONFIRMED" ||
+      (order.status === "paid" &&
+        (!order.awbNumber || parsed.data.force) &&
+        ["PENDING", "PACKED", "CONFIRMED"].includes(order.shippingStatus)) ||
+      (order.paymentMethod === "COD" &&
+        ["PENDING", "PACKED", "CONFIRMED"].includes(order.shippingStatus));
+
+    if (!isEligibleState && !parsed.data.force) {
+      res.status(400).json({
+        error: `Order must be in PACKED or CONFIRMED state (current: ${order.shippingStatus}, order status: ${order.status}).`,
+      });
+      return;
+    }
+
+    const addr = parseShippingAddressSafe(order.shippingAddress);
+    const totalItemWeight = order.items.reduce(
+      (sum, it) => sum + Math.max(10, Number(it.variant.grossWeightG || 20)) * it.quantity,
+      0
+    );
+    const weightGrams = Math.round(
+      parsed.data.weightGrams || Math.max(DEFAULT_JEWELRY_WEIGHT_GRAMS, totalItemWeight)
+    );
+    const dimensions = parsed.data.dimensions || DEFAULT_JEWELRY_DIMENSIONS;
+
+    const provider = getShippingProvider();
+    const created = await provider.createShipmentAndAWB({
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      createdAt: order.createdAt,
+      paymentMethod: order.paymentMethod === "COD" ? "COD" : "PREPAID",
+      subtotal: order.subtotal,
+      totalAmount: order.totalAmount,
+      pickupPincode: shippingConfig.warehousePincode,
+      customerName: addr.fullName || order.user.name,
+      customerPhone: addr.phone || order.user.phone,
+      customerEmail: order.user.email,
+      deliveryAddress: {
+        line1: addr.line1 || "Address unavailable",
+        line2: addr.line2 || "",
+        city: addr.city || "Kolkata",
+        state: addr.state || "West Bengal",
+        pincode: addr.pincode || shippingConfig.warehousePincode,
       },
-      { step: "Out for Delivery", date: "", completed: false },
-      { step: "Delivered", date: "", completed: false },
-    ];
+      weightGrams,
+      dimensions,
+      items: order.items.map((it) => ({
+        name: `${it.variant.product.name} (${it.variant.size})`,
+        sku: it.variant.sku,
+        quantity: it.quantity,
+        unitPrice: it.lineTotal / Math.max(1, it.quantity),
+        weightGrams: Number(it.variant.grossWeightG || 20),
+      })),
+    });
+
+    const labelRes = await provider.generateShippingLabel(created.shipmentId);
+    const etaFormatted = created.estimatedDeliveryDate.toLocaleDateString("en-IN", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+    const checkpoints = buildLegacyCheckpoints("AWB_GENERATED", addr.city || undefined);
+    const now = new Date();
 
     const shipment = order.shipments[0]
       ? await prisma.shipment.update({
           where: { id: order.shipments[0].id },
           data: {
-            shiprocketOrderId: booking.shiprocketOrderId,
-            awbCode: booking.awbCode,
-            courierName: booking.courierName,
-            trackingUrl: booking.trackingUrl,
-            status: "In Transit",
-            statusDetail:
-              "Shipment dispatched via BlueDart Air, en route to destination gateway.",
+            shiprocketOrderId: created.shipmentId,
+            awbCode: created.awbNumber,
+            courierName: created.courierName,
+            trackingUrl: created.trackingUrl || `/track-order?query=${created.awbNumber}`,
+            status: "AWB_GENERATED",
+            statusDetail: `AWB ${created.awbNumber} assigned via ${created.courierName}. Ready for pickup.`,
+            estimatedDelivery: etaFormatted,
             checkpointsJson: JSON.stringify(checkpoints),
           },
         })
       : await prisma.shipment.create({
           data: {
             orderId: order.id,
-            shiprocketOrderId: booking.shiprocketOrderId,
-            awbCode: booking.awbCode,
-            courierName: booking.courierName,
-            trackingUrl: booking.trackingUrl,
-            status: "In Transit",
-            statusDetail:
-              "Shipment dispatched via BlueDart Air, en route to destination gateway.",
-            estimatedDelivery: "Dec 16, 2026",
+            shiprocketOrderId: created.shipmentId,
+            awbCode: created.awbNumber,
+            courierName: created.courierName,
+            trackingUrl: created.trackingUrl || `/track-order?query=${created.awbNumber}`,
+            status: "AWB_GENERATED",
+            statusDetail: `AWB ${created.awbNumber} assigned via ${created.courierName}. Ready for pickup.`,
+            estimatedDelivery: etaFormatted,
             checkpointsJson: JSON.stringify(checkpoints),
           },
         });
 
-    await prisma.order.update({
+    const updatedOrder = await prisma.order.update({
       where: { id: order.id },
-      data: { status: "shipped" },
+      data: {
+        status: "shipped",
+        awbNumber: created.awbNumber,
+        shipmentId: created.shipmentId,
+        courierName: created.courierName,
+        shippingStatus: "AWB_GENERATED",
+        labelUrl: labelRes.labelUrl,
+        estimatedDeliveryDate: created.estimatedDeliveryDate,
+        lastSyncedAt: now,
+      },
     });
 
-    res.json({ orderId: order.id, shipment });
+    await prisma.shipmentTrackingEvent.create({
+      data: {
+        orderId: order.id,
+        awbNumber: created.awbNumber,
+        status: "AWB_GENERATED",
+        location: `KK Jewellery Enterprise Vault (${shippingConfig.warehousePincode})`,
+        remarks: `AWB ${created.awbNumber} generated (${weightGrams}g, ${dimensions.lengthCm}×${dimensions.breadthCm}×${dimensions.heightCm} cm).`,
+        eventTime: now,
+        rawPayload: JSON.stringify(created.rawResponse || {}),
+      },
+    });
+
+    res.json({
+      orderId: order.id,
+      awbNumber: created.awbNumber,
+      shipmentId: created.shipmentId,
+      courierName: created.courierName,
+      labelUrl: labelRes.labelUrl,
+      shippingStatus: updatedOrder.shippingStatus,
+      estimatedDeliveryDate: updatedOrder.estimatedDeliveryDate,
+      shipment,
+    });
+  }
+);
+
+adminRouter.post(
+  "/admin/orders/:id/sync-tracking",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const orderId = String(req.params.id);
+    try {
+      const synced = await syncOrderTracking(orderId, { force: true });
+      if (!synced) {
+        res.status(404).json({ error: "Order not found" });
+        return;
+      }
+      if (!synced.order.awbNumber) {
+        res.status(400).json({ error: "Generate AWB before syncing tracking." });
+        return;
+      }
+      res.json({
+        orderId: synced.order.id,
+        awbNumber: synced.order.awbNumber,
+        shippingStatus: synced.order.shippingStatus,
+        rtoFlagged: synced.rtoFlagged,
+        lastSyncedAt: synced.order.lastSyncedAt,
+        events: synced.events,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : "Failed to sync tracking.",
+      });
+    }
+  }
+);
+
+adminRouter.post(
+  "/admin/shipments/schedule-pickup",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const schema = z.object({
+      orderIds: z.array(z.string().min(1)).min(1),
+      pickupDate: z.string().min(4),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Select at least one order and a valid pickup date." });
+      return;
+    }
+
+    const pickupDt = new Date(parsed.data.pickupDate);
+    if (Number.isNaN(pickupDt.getTime())) {
+      res.status(400).json({ error: "Invalid pickup date format." });
+      return;
+    }
+
+    const orders = await prisma.order.findMany({
+      where: { id: { in: parsed.data.orderIds } },
+    });
+
+    if (orders.length === 0) {
+      res.status(404).json({ error: "No matching orders found." });
+      return;
+    }
+
+    const eligible = orders.filter((o) => Boolean(o.shipmentId && o.awbNumber));
+    if (eligible.length === 0) {
+      res.status(400).json({
+        error: "Selected orders do not have an AWB / Shipment ID generated yet.",
+      });
+      return;
+    }
+
+    const shipmentIds = eligible.map((o) => o.shipmentId!);
+    const pickupRes = await getShippingProvider().schedulePickup(shipmentIds, pickupDt);
+
+    await prisma.$transaction(async (tx) => {
+      for (const ord of eligible) {
+        await tx.order.update({
+          where: { id: ord.id },
+          data: {
+            pickupScheduledAt: pickupDt,
+            shippingStatus: "PICKUP_SCHEDULED",
+            status: ord.status === "paid" ? "shipped" : ord.status,
+          },
+        });
+        await tx.shipment.updateMany({
+          where: { orderId: ord.id },
+          data: {
+            status: "PICKUP_SCHEDULED",
+            statusDetail: `Courier pickup scheduled for ${pickupDt.toLocaleDateString("en-IN")} (Token: ${pickupRes.pickupToken}).`,
+            checkpointsJson: JSON.stringify(buildLegacyCheckpoints("PICKUP_SCHEDULED")),
+          },
+        });
+        await tx.shipmentTrackingEvent.create({
+          data: {
+            orderId: ord.id,
+            awbNumber: ord.awbNumber!,
+            status: "PICKUP_SCHEDULED",
+            location: `KK Jewellery Enterprise Vault (${shippingConfig.warehousePincode})`,
+            remarks: `Pickup scheduled for ${pickupDt.toLocaleDateString("en-IN")} (Token: ${pickupRes.pickupToken}).`,
+            eventTime: new Date(),
+            rawPayload: JSON.stringify(pickupRes.rawResponse || {}),
+          },
+        });
+      }
+    });
+
+    res.json({
+      scheduledCount: eligible.length,
+      pickupToken: pickupRes.pickupToken,
+      pickupScheduledAt: pickupDt.toISOString(),
+      orderIds: eligible.map((o) => o.id),
+    });
+  }
+);
+
+adminRouter.get(
+  "/admin/returns",
+  async (_req: AuthenticatedRequest, res: Response) => {
+    const [returns, rtoOrders, totalShippedCount] = await Promise.all([
+      prisma.returnRequest.findMany({
+        include: {
+          user: { select: { id: true, name: true, phone: true, email: true } },
+          order: {
+            include: {
+              items: { include: { variant: { include: { product: true } } } },
+            },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.order.findMany({
+        where: {
+          shippingStatus: { in: ["RTO_INITIATED", "RTO_DELIVERED"] },
+        },
+        include: {
+          user: { select: { id: true, name: true, phone: true, email: true } },
+          items: { include: { variant: { include: { product: true } } } },
+        },
+        orderBy: { lastSyncedAt: "desc" },
+      }),
+      prisma.order.count({
+        where: { awbNumber: { not: null } },
+      }),
+    ]);
+
+    const rtoCount = rtoOrders.length;
+    const rtoRatePercent =
+      totalShippedCount > 0
+        ? Number(((rtoCount / totalShippedCount) * 100).toFixed(1))
+        : 0;
+
+    res.json({
+      returns: returns.map((r) => ({
+        ...r,
+        parsedShippingAddress: parseShippingAddressSafe(r.order.shippingAddress),
+      })),
+      rtoOrders: rtoOrders.map((o) => ({
+        ...o,
+        parsedShippingAddress: parseShippingAddressSafe(o.shippingAddress),
+      })),
+      metrics: {
+        pendingReturns: returns.filter(
+          (r) => r.status === "REQUESTED" || r.status === "Under Review"
+        ).length,
+        totalReturns: returns.length,
+        rtoCount,
+        totalShippedCount,
+        rtoRatePercent,
+      },
+    });
+  }
+);
+
+adminRouter.post(
+  "/admin/returns/:id/approve",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const schema = z.object({
+      adminNotes: z.string().max(400).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid approval notes." });
+      return;
+    }
+
+    const rr = await prisma.returnRequest.findUnique({
+      where: { id: String(req.params.id) },
+      include: {
+        user: true,
+        order: {
+          include: {
+            items: { include: { variant: { include: { product: true } } } },
+          },
+        },
+      },
+    });
+
+    if (!rr) {
+      res.status(404).json({ error: "Return request not found" });
+      return;
+    }
+    if (rr.status === "REJECTED" || rr.status === "RETURNED") {
+      res.status(400).json({ error: `Cannot approve return in ${rr.status} state.` });
+      return;
+    }
+
+    const addr = parseShippingAddressSafe(rr.order.shippingAddress);
+    const totalWeight = rr.order.items.reduce(
+      (s, it) => s + Math.max(10, Number(it.variant.grossWeightG || 20)) * it.quantity,
+      0
+    );
+
+    const rev = await getShippingProvider().createReversePickup({
+      returnRequestId: rr.id,
+      orderId: rr.order.id,
+      orderNumber: rr.order.orderNumber,
+      forwardAwbNumber: rr.order.awbNumber,
+      reason: rr.reason,
+      customerName: addr.fullName || rr.user.name,
+      customerPhone: addr.phone || rr.user.phone,
+      pickupAddress: {
+        line1: addr.line1 || "Customer Address",
+        line2: addr.line2 || "",
+        city: addr.city || "Kolkata",
+        state: addr.state || "West Bengal",
+        pincode: addr.pincode || shippingConfig.warehousePincode,
+      },
+      weightGrams: Math.max(DEFAULT_JEWELRY_WEIGHT_GRAMS, Math.round(totalWeight)),
+      dimensions: DEFAULT_JEWELRY_DIMENSIONS,
+      items: rr.order.items.map((it) => ({
+        name: `${it.variant.product.name} (${it.variant.size})`,
+        sku: it.variant.sku,
+        quantity: it.quantity,
+        unitPrice: it.lineTotal / Math.max(1, it.quantity),
+      })),
+    });
+
+    const updated = await prisma.returnRequest.update({
+      where: { id: rr.id },
+      data: {
+        status: "REVERSE_PICKUP_SCHEDULED",
+        reverseAwbNumber: rev.reverseAwbNumber,
+        reverseShipmentId: rev.reverseShipmentId,
+        reverseLabelUrl: rev.reverseLabelUrl,
+        reverseCourierName: rev.courierName,
+        ...(parsed.data.adminNotes ? { adminNotes: parsed.data.adminNotes } : {}),
+      },
+    });
+
+    res.json({ returnRequest: updated, reversePickup: rev });
+  }
+);
+
+adminRouter.post(
+  "/admin/returns/:id/reject",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const schema = z.object({
+      adminNotes: z.string().min(2).max(400).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid rejection payload." });
+      return;
+    }
+
+    const updated = await prisma.returnRequest.update({
+      where: { id: String(req.params.id) },
+      data: {
+        status: "REJECTED",
+        ...(parsed.data.adminNotes ? { adminNotes: parsed.data.adminNotes } : {}),
+      },
+    });
+    res.json({ returnRequest: updated });
+  }
+);
+
+adminRouter.post(
+  "/admin/returns/:id/mark-returned",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const updated = await prisma.returnRequest.update({
+      where: { id: String(req.params.id) },
+      data: { status: "RETURNED" },
+    });
+    res.json({ returnRequest: updated });
   }
 );
 
@@ -785,23 +1427,39 @@ adminRouter.patch(
   "/admin/orders/:id/status",
   async (req: AuthenticatedRequest, res: Response) => {
     const schema = z.object({
-      status: z.enum(["pending", "paid", "shipped", "delivered", "cancelled"]),
+      status: z.enum(["pending", "paid", "shipped", "delivered", "cancelled"]).optional(),
+      shippingStatus: z.enum(SHIPPING_STATUSES).optional(),
     });
     const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
+    if (!parsed.success || (!parsed.data.status && !parsed.data.shippingStatus)) {
       res.status(400).json({ error: "Invalid order status" });
       return;
     }
 
+    const data: Record<string, unknown> = {};
+    if (parsed.data.status) data.status = parsed.data.status;
+    if (parsed.data.shippingStatus) data.shippingStatus = parsed.data.shippingStatus;
+    if (parsed.data.status === "paid" && !parsed.data.shippingStatus) {
+      data.shippingStatus = "PACKED";
+    }
+    if (
+      parsed.data.status === "delivered" ||
+      parsed.data.shippingStatus === "DELIVERED"
+    ) {
+      data.status = "delivered";
+      data.shippingStatus = "DELIVERED";
+      data.deliveredAt = new Date();
+    }
+
     const updated = await prisma.order.update({
       where: { id: String(req.params.id) },
-      data: { status: parsed.data.status },
+      data,
     });
 
-    if (parsed.data.status === "delivered") {
+    if (updated.status === "delivered") {
       await prisma.shipment.updateMany({
         where: { orderId: updated.id },
-        data: { status: "Delivered" },
+        data: { status: "DELIVERED" },
       });
     }
 
@@ -847,30 +1505,138 @@ adminRouter.patch(
 
 adminRouter.get(
   "/admin/customers",
-  async (_req: AuthenticatedRequest, res: Response) => {
-    const customers = await prisma.user.findMany({
-      where: { role: "customer" },
+  async (req: AuthenticatedRequest, res: Response) => {
+    const search = String(req.query.search || "").trim().toLowerCase();
+    const roleFilter = String(req.query.role || "").trim().toLowerCase();
+
+    const users = await prisma.user.findMany({
+      where: roleFilter && roleFilter !== "all" ? { role: roleFilter } : undefined,
       include: {
-        _count: { select: { orders: true, wishlists: true } },
-        orders: { select: { totalAmount: true } },
+        addresses: { orderBy: [{ isDefault: "desc" }] },
+        _count: { select: { orders: true, wishlists: true, cartItems: true } },
+        orders: {
+          select: {
+            id: true,
+            orderNumber: true,
+            totalAmount: true,
+            status: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+        },
       },
       orderBy: { createdAt: "desc" },
     });
 
+    const filtered = search
+      ? users.filter((u) => {
+          const addrText = u.addresses
+            .map((a) => `${a.line1} ${a.line2 || ""} ${a.city} ${a.state} ${a.pincode}`)
+            .join(" ");
+          const hay = `${u.name} ${u.email || ""} ${u.phone} ${u.tier} ${u.role} ${addrText}`.toLowerCase();
+          return hay.includes(search);
+        })
+      : users;
+
     res.json({
-      customers: customers.map((c) => ({
+      customers: filtered.map((c) => ({
         id: c.id,
         name: c.name,
         email: c.email,
         phone: c.phone,
+        role: c.role,
         tier: c.tier,
         rewardPoints: c.rewardPoints,
         memberSince: c.memberSince,
+        avatarUrl: c.avatarUrl,
+        createdAt: c.createdAt,
         panVerified: Boolean(c.panNumberEnc),
+        panLast4: c.panLast4,
+        addresses: c.addresses,
         ordersCount: c._count.orders,
+        wishlistsCount: c._count.wishlists,
+        cartItemsCount: c._count.cartItems,
         lifetimeSpend: c.orders.reduce((s, o) => s + o.totalAmount, 0),
+        recentOrders: c.orders.slice(0, 5),
       })),
     });
+  }
+);
+
+adminRouter.post(
+  "/admin/customers",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const schema = z.object({
+      name: z.string().trim().min(2, "Full name is required"),
+      phone: z.string().trim().min(10, "Valid 10-digit mobile number is required"),
+      email: z
+        .string()
+        .trim()
+        .email("Valid email address is required")
+        .optional()
+        .or(z.literal("")),
+      password: z.string().min(6, "Password must be at least 6 characters").max(72, "Password must be 72 characters or fewer"),
+      role: z.enum(["customer", "admin", "suspended"]).optional().default("customer"),
+      tier: z.string().trim().min(2).optional().default("Silver Patron"),
+      rewardPoints: z.number().int().nonnegative().optional().default(0),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid user details" });
+      return;
+    }
+
+    const digits = parsed.data.phone.replace(/\D/g, "");
+    const normalizedPhone = digits.length > 10 ? digits.slice(-10) : digits;
+    if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
+      res.status(400).json({ error: "Enter a valid 10-digit Indian mobile number." });
+      return;
+    }
+
+    const normalizedEmail = parsed.data.email?.trim()
+      ? parsed.data.email.trim().toLowerCase()
+      : null;
+
+    const existingPhone = await prisma.user.findUnique({ where: { phone: normalizedPhone } });
+    if (existingPhone) {
+      res.status(409).json({ error: "A user with this mobile number already exists." });
+      return;
+    }
+    if (normalizedEmail) {
+      const existingEmail = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (existingEmail) {
+        res.status(409).json({ error: "A user with this email already exists." });
+        return;
+      }
+    }
+
+    const passwordHash = await bcrypt.hash(parsed.data.password, 12);
+    const created = await prisma.user.create({
+      data: {
+        name: parsed.data.name,
+        phone: normalizedPhone,
+        email: normalizedEmail,
+        passwordHash,
+        role: parsed.data.role,
+        tier: parsed.data.tier,
+        rewardPoints: parsed.data.rewardPoints,
+        memberSince: new Date().getFullYear(),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        tier: true,
+        rewardPoints: true,
+        memberSince: true,
+        createdAt: true,
+      },
+    });
+
+    res.status(201).json({ customer: created });
   }
 );
 
@@ -878,21 +1644,216 @@ adminRouter.patch(
   "/admin/customers/:id",
   async (req: AuthenticatedRequest, res: Response) => {
     const schema = z.object({
-      name: z.string().min(2).optional(),
-      email: z.string().email().optional().nullable(),
-      tier: z.string().min(2).optional(),
+      name: z.string().trim().min(2).optional(),
+      email: z.string().trim().email().optional().nullable().or(z.literal("")),
+      phone: z.string().trim().min(10).max(16).optional(),
+      tier: z.string().trim().min(2).optional(),
       rewardPoints: z.number().int().nonnegative().optional(),
+      role: z.enum(["customer", "admin", "suspended"]).optional(),
+      password: z.string().min(6).max(72).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: "Invalid customer update" });
+      res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid customer update" });
       return;
     }
+
+    const targetId = String(req.params.id);
+    const existing = await prisma.user.findUnique({ where: { id: targetId } });
+    if (!existing) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+
+    if (targetId === req.user!.sub && parsed.data.role && parsed.data.role !== "admin") {
+      res.status(400).json({ error: "You cannot suspend or demote your own admin account." });
+      return;
+    }
+
+    let normalizedPhone: string | undefined;
+    if (parsed.data.phone !== undefined) {
+      const digits = parsed.data.phone.replace(/\D/g, "");
+      const cleaned = digits.length > 10 ? digits.slice(-10) : digits;
+      if (!/^[6-9]\d{9}$/.test(cleaned)) {
+        res.status(400).json({ error: "Enter a valid 10-digit Indian mobile number." });
+        return;
+      }
+      const phoneOwner = await prisma.user.findUnique({ where: { phone: cleaned } });
+      if (phoneOwner && phoneOwner.id !== targetId) {
+        res.status(409).json({ error: "Mobile number is already linked to another user." });
+        return;
+      }
+      normalizedPhone = cleaned;
+    }
+
+    let normalizedEmail: string | null | undefined;
+    if (parsed.data.email !== undefined) {
+      normalizedEmail = parsed.data.email && parsed.data.email.trim()
+        ? parsed.data.email.trim().toLowerCase()
+        : null;
+      if (normalizedEmail) {
+        const emailOwner = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+        if (emailOwner && emailOwner.id !== targetId) {
+          res.status(409).json({ error: "Email is already linked to another user." });
+          return;
+        }
+      }
+    }
+
+    const passwordHash = parsed.data.password
+      ? await bcrypt.hash(parsed.data.password, 12)
+      : undefined;
+
     const updated = await prisma.user.update({
-      where: { id: String(req.params.id) },
-      data: parsed.data,
+      where: { id: targetId },
+      data: {
+        ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+        ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
+        ...(normalizedPhone !== undefined ? { phone: normalizedPhone } : {}),
+        ...(parsed.data.tier !== undefined ? { tier: parsed.data.tier } : {}),
+        ...(parsed.data.rewardPoints !== undefined ? { rewardPoints: parsed.data.rewardPoints } : {}),
+        ...(parsed.data.role !== undefined ? { role: parsed.data.role } : {}),
+        ...(passwordHash ? { passwordHash } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        tier: true,
+        rewardPoints: true,
+        memberSince: true,
+      },
     });
     res.json({ customer: updated });
+  }
+);
+
+adminRouter.put(
+  "/admin/customers/:id/addresses",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const schema = z.object({
+      addressId: z.string().optional(),
+      fullName: z.string().trim().min(2, "Full name is required"),
+      phone: z.string().trim().min(10, "Valid 10-digit mobile number is required"),
+      line1: z.string().trim().min(4, "Address Line 1 is required"),
+      line2: z.string().trim().min(2, "Nearest landmark is required"),
+      city: z.string().trim().min(2, "City is required"),
+      state: z.string().trim().min(2, "State is required"),
+      pincode: z.string().trim().regex(/^[1-9][0-9]{5}$/, "Valid 6-digit PIN required"),
+      isDefault: z.boolean().optional(),
+    });
+
+    const rawBody = (req.body || {}) as Record<string, unknown>;
+    const parsed = schema.safeParse({
+      ...rawBody,
+      line2: rawBody.line2 ?? rawBody.landmark ?? "",
+    });
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid address" });
+      return;
+    }
+
+    const targetUserId = String(req.params.id);
+    const targetUser = await prisma.user.findUnique({ where: { id: targetUserId } });
+    if (!targetUser) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+
+    const data = parsed.data;
+    if (data.isDefault) {
+      await prisma.address.updateMany({
+        where: { userId: targetUserId },
+        data: { isDefault: false },
+      });
+    }
+
+    if (data.addressId) {
+      const existingAddr = await prisma.address.findFirst({
+        where: { id: data.addressId, userId: targetUserId },
+      });
+      if (!existingAddr) {
+        res.status(404).json({ error: "Address not found for user" });
+        return;
+      }
+      await prisma.address.update({
+        where: { id: existingAddr.id },
+        data: {
+          fullName: data.fullName,
+          phone: data.phone,
+          line1: data.line1,
+          line2: data.line2,
+          city: data.city,
+          state: data.state,
+          pincode: data.pincode,
+          isDefault: data.isDefault ?? existingAddr.isDefault,
+        },
+      });
+    } else {
+      const existingCount = await prisma.address.count({ where: { userId: targetUserId } });
+      await prisma.address.create({
+        data: {
+          userId: targetUserId,
+          fullName: data.fullName,
+          phone: data.phone,
+          line1: data.line1,
+          line2: data.line2,
+          city: data.city,
+          state: data.state,
+          pincode: data.pincode,
+          isDefault: data.isDefault ?? existingCount === 0,
+        },
+      });
+    }
+
+    const addresses = await prisma.address.findMany({
+      where: { userId: targetUserId },
+      orderBy: [{ isDefault: "desc" }],
+    });
+    res.json({ addresses });
+  }
+);
+
+adminRouter.delete(
+  "/admin/customers/:id/addresses/:addressId",
+  async (req: AuthenticatedRequest, res: Response) => {
+    await prisma.address.deleteMany({
+      where: {
+        id: String(req.params.addressId),
+        userId: String(req.params.id),
+      },
+    });
+    res.json({ deleted: true });
+  }
+);
+
+adminRouter.delete(
+  "/admin/customers/:id",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id);
+    if (targetId === req.user!.sub) {
+      res.status(400).json({ error: "You cannot delete your own active admin account." });
+      return;
+    }
+
+    const existing = await prisma.user.findUnique({ where: { id: targetId } });
+    if (!existing) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.metalRate.updateMany({
+        where: { updatedBy: targetId },
+        data: { updatedBy: req.user!.sub },
+      });
+      await tx.order.deleteMany({ where: { userId: targetId } });
+      await tx.user.delete({ where: { id: targetId } });
+    });
+
+    res.json({ deleted: true });
   }
 );
 
@@ -1010,5 +1971,58 @@ adminRouter.delete(
       where: { id: String(req.params.id) },
     });
     res.json({ deleted: true });
+  }
+);
+
+adminRouter.post(
+  "/admin/marketing/send",
+  async (req: AuthenticatedRequest, res: Response) => {
+    const schema = z.object({
+      subject: z.string().trim().min(3).max(160),
+      htmlBody: z.string().trim().min(10).max(20000),
+      targetEmail: z.string().trim().email().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid marketing campaign payload." });
+      return;
+    }
+
+    const recipients = parsed.data.targetEmail
+      ? await prisma.user.findMany({
+          where: { email: parsed.data.targetEmail.toLowerCase() },
+        })
+      : await prisma.user.findMany({
+          where: {
+            email: { not: null },
+            marketingOptIn: true,
+            unsubscribedAt: null,
+          },
+        });
+
+    let sentCount = 0;
+    let suppressedCount = 0;
+    const samples: Array<{ email: string; sent: boolean; suppressed?: boolean; reason?: string }> = [];
+
+    for (const user of recipients) {
+      if (!user.email) continue;
+      const result = await sendEmail({
+        category: "marketing",
+        userId: user.id,
+        to: user.email,
+        subject: parsed.data.subject,
+        htmlBody: parsed.data.htmlBody,
+      });
+      if (result.sent) sentCount++;
+      if (result.suppressed) suppressedCount++;
+      samples.push({
+        email: user.email,
+        sent: result.sent,
+        suppressed: result.suppressed,
+        reason: result.reason,
+      });
+    }
+
+    res.json({ sentCount, suppressedCount, samples });
   }
 );

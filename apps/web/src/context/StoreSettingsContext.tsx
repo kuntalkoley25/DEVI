@@ -76,6 +76,13 @@ export interface StoreSettings {
     giftWrapFee: number;
     warrantyText: string;
   };
+  seller: {
+    legalName: string;
+    dispatchAddress: string;
+    phone: string;
+    email: string;
+    gstin: string;
+  };
 }
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
@@ -88,7 +95,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     topBarAnnouncement: "Free Shipping Across India",
     showLocationButton: true,
     showTrackOrder: true,
-    showBespokeButton: true,
+    showBespokeButton: false,
     navLinks: [
       { label: "HOME", href: "/" },
       { label: "SHOP", href: "/shop" },
@@ -110,7 +117,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     "Anti-Tarnish Imitation Craft",
     "Insured Nationwide Shipping",
     "Secure Payments",
-    "Private Consultation",
+    "15-Day Easy Exchange",
   ],
   banners: {
     bridal: {
@@ -136,12 +143,12 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   },
   footer: {
     aboutText:
-      "Handcrafted gold-plated, American Diamond (CZ), and Kundan imitation jewellery. Anti-tarnish, nickel-free ateliers across Mumbai, New Delhi, and Jaipur.",
+      "DEVI is an online jewellery sub-brand powered by KK Jewellery Enterprise, crafting anti-tarnish, nickel-free gold-plated, American Diamond (CZ), and Kundan imitation jewellery.",
     newsletterTitle: "Subscribe to the Atelier Newsletter",
     newsletterSubtitle:
       "Receive private previews of new imitation bridal & festive drops.",
     bottomStrip:
-      "Anti-Tarnish Finish • Insured Nationwide Shipping • Secure Payments • Private Consultation",
+      "Anti-Tarnish Finish • Insured Nationwide Shipping • Secure Payments • 15-Day Easy Exchange",
   },
   ateliers: [
     {
@@ -178,6 +185,13 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     giftWrapFee: 150,
     warrantyText:
       "Lead & nickel-free imitation jewellery with anti-tarnish lacquer coat and 15-day effortless exchange.",
+  },
+  seller: {
+    legalName: "KK Jewellery Enterprise (DEVI)",
+    dispatchAddress: "14 Rope Walk Lane, Kala Ghoda, Fort, Mumbai 400001",
+    phone: "+91 33 4000 0000",
+    email: "concierge@devijewels.in",
+    gstin: "19AABCD1234E1Z5",
   },
 };
 

@@ -64,6 +64,7 @@ export async function buildCartPayload(
       purity: p.purity,
       metalType: p.metalType,
       hallmarkCertNo: p.hallmarkCertNo,
+      grossWeightG: v.grossWeightG,
       stockQty: v.stockQty,
       quantity: row.quantity,
       imageUrl: mediaUrls[0] || "/images/adora-choker-1.jpg",
@@ -108,6 +109,15 @@ export async function buildCartPayload(
 
   // Statutory 3% GST per PRD §4.3
   const gstAmount = Math.round(subtotal * 0.03);
+  const totalWeightGrams = Math.max(
+    150,
+    Math.round(
+      items.reduce(
+        (sum, item) => sum + Math.max(10, Number(item.grossWeightG || 20)) * item.quantity,
+        0
+      )
+    )
+  );
   const totalAmount = Math.max(
     0,
     subtotal + gstAmount + giftWrapAmount - discountAmount
@@ -117,6 +127,7 @@ export async function buildCartPayload(
     items,
     summary: {
       itemCount: items.reduce((acc, i) => acc + i.quantity, 0),
+      totalWeightGrams,
       subtotal,
       shippingAmount: 0,
       gstAmount,
@@ -333,6 +344,15 @@ cartRouter.post(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Invalid productId" });
+      return;
+    }
+
+    const productExists = await prisma.product.findUnique({
+      where: { id: parsed.data.productId },
+      select: { id: true },
+    });
+    if (!productExists) {
+      res.status(404).json({ error: "Product not found" });
       return;
     }
 

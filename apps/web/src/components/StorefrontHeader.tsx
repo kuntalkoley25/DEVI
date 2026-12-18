@@ -7,7 +7,6 @@ import {
   Truck,
   MapPin,
   Package,
-  MessageSquare,
   Search,
   User,
   Heart,
@@ -26,11 +25,7 @@ import {
   loadSavedLocation,
 } from "@/lib/location";
 
-export function StorefrontHeader({
-  onOpenBespoke,
-}: {
-  onOpenBespoke?: () => void;
-}) {
+export function StorefrontHeader() {
   const { user, cartCount } = useAuth();
   const { settings } = useStoreSettings();
   const router = useRouter();
@@ -40,8 +35,14 @@ export function StorefrontHeader({
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState("");
 
+  const [scrolled, setScrolled] = useState(false);
+
   useEffect(() => {
     setDetectedLocation(loadSavedLocation());
+    const onScroll = () => setScrolled(window.scrollY > 28);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
   const handleLocationClick = async () => {
@@ -68,9 +69,19 @@ export function StorefrontHeader({
   const firstName = user?.name?.split(" ")[0];
 
   return (
-    <header className="sticky top-0 z-40 bg-[#FAF7F0]/95 backdrop-blur-sm border-b border-[#E6DEC8]">
-      {/* Top Utility Bar */}
-      <div className="bg-[#F6F1E6] border-b border-[#EAE2D0] text-[11px] sm:text-[11.5px] text-[#5B5044]">
+    <header
+      className={`sticky top-0 z-40 transition-all duration-300 ${
+        scrolled
+          ? "bg-[#FAF7F0]/82 backdrop-blur-xl border-b border-[#DFD2B7]/90 shadow-[0_10px_30px_rgba(31,26,20,0.06)]"
+          : "bg-[#FAF7F0]/72 backdrop-blur-md border-b border-[#E6DEC8]/80"
+      }`}
+    >
+      {/* Top Utility Bar — collapses smoothly when scrolled */}
+      <div
+        className={`bg-[#F6F1E6]/90 border-b border-[#EAE2D0] text-[11px] sm:text-[11.5px] text-[#5B5044] overflow-hidden transition-all duration-300 ${
+          scrolled ? "max-h-0 opacity-0 border-b-0" : "max-h-12 opacity-100"
+        }`}
+      >
         <div className="max-w-[1280px] mx-auto px-3 sm:px-6 min-h-8 py-1 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <span className="inline-flex items-center gap-1.5 min-w-0">
@@ -112,47 +123,28 @@ export function StorefrontHeader({
             )}
             {settings.header.showTrackOrder && (
               <Link
-                href={user ? "/account/orders" : "/login"}
+                href="/track-order"
                 className="inline-flex items-center gap-1 hover:text-[#8B6D38] transition-colors"
               >
                 <Package className="w-3.5 h-3.5 text-[#9A7B3E]" />
                 <span>Track Order</span>
               </Link>
             )}
-            {settings.header.showBespokeButton && (
-              <>
-                <span className="hidden sm:inline text-[#D5C9B2]">|</span>
-                {onOpenBespoke ? (
-                  <button
-                    type="button"
-                    onClick={onOpenBespoke}
-                    className="hidden sm:inline-flex items-center gap-1 hover:text-[#8B6D38] transition-colors cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5 text-[#9A7B3E]" />
-                    <span>Bespoke Consultation</span>
-                  </button>
-                ) : (
-                  <Link
-                    href="/account/appointments"
-                    className="hidden sm:inline-flex items-center gap-1 hover:text-[#8B6D38] transition-colors"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5 text-[#9A7B3E]" />
-                    <span>Bespoke Consultation</span>
-                  </Link>
-                )}
-              </>
-            )}
           </div>
         </div>
       </div>
 
-      {/* Main Nav Bar */}
-      <div className="max-w-[1280px] mx-auto px-3 sm:px-6 h-16 sm:h-[72px] flex items-center justify-between gap-2 sm:gap-4">
+      {/* Main Glassmorphic Nav Bar */}
+      <div
+        className={`max-w-[1280px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 transition-all duration-300 ${
+          scrolled ? "h-14 sm:h-[60px]" : "h-16 sm:h-[74px]"
+        }`}
+      >
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => setMobileOpen((v) => !v)}
-            className="lg:hidden p-2 -ml-1 text-[#3A3127] rounded-lg hover:bg-[#EFE7D6] cursor-pointer"
+            className="lg:hidden p-2 -ml-1 text-[#3A3127] rounded-full hover:bg-[#EFE7D6] cursor-pointer"
             aria-label="Toggle menu"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -162,7 +154,7 @@ export function StorefrontHeader({
           </Link>
         </div>
 
-        <nav className="hidden lg:flex items-center gap-6 xl:gap-7 text-[12.5px] font-medium tracking-[0.08em] text-[#2A231B]">
+        <nav className="hidden lg:flex items-center gap-5 xl:gap-6 text-[12px] font-medium tracking-[0.08em] text-[#2A231B]">
           {settings.header.navLinks.map((nav, idx) => (
             <Link
               key={`${nav.href}-${idx}`}
@@ -174,46 +166,54 @@ export function StorefrontHeader({
           ))}
         </nav>
 
-        <div className="flex items-center gap-3 sm:gap-4 pr-1 sm:pr-0 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 pr-1 sm:pr-0 shrink-0">
           <form
             onSubmit={handleSearch}
-            className="hidden md:flex items-center border-b border-[#CFC3AB] focus-within:border-[#8B6D38] pb-1 w-48 lg:w-56"
+            className="hidden md:flex items-center rounded-full bg-white/75 backdrop-blur-md border border-[#E6DEC8] focus-within:border-[#C5A059] px-3 py-1.5 w-40 lg:w-48 transition-colors"
           >
-            <Search className="w-4 h-4 text-[#7C7163] mr-2 shrink-0" />
+            <Search className="w-3.5 h-3.5 text-[#7C7163] mr-2 shrink-0" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search..."
-              className="w-full bg-transparent text-[13px] text-[#1F1A14] placeholder:text-[#8C8072] focus:outline-none"
+              className="w-full bg-transparent text-[12.5px] text-[#1F1A14] placeholder:text-[#8C8072] focus:outline-none"
             />
           </form>
 
           <Link
             href={user ? "/account" : "/login"}
-            className="inline-flex items-center gap-1.5 text-[13px] text-[#2A231B] hover:text-[#8B6D38] transition-colors"
+            aria-label={user ? "My Account" : "Sign In"}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/70 border border-[#E6DEC8]/80 text-[12.5px] text-[#2A231B] hover:border-[#C5A059] hover:text-[#8B6D38] transition-colors"
           >
-            <User className="w-[19px] h-[19px] stroke-[1.6]" />
-            {firstName && <span className="hidden sm:inline font-medium">Hi, {firstName}</span>}
+            <User className="w-4 h-4 stroke-[1.7]" />
+            {firstName && <span className="hidden xl:inline font-medium">Hi, {firstName}</span>}
           </Link>
 
           <Link
             href={user ? "/account/wishlist" : "/login"}
             aria-label="Wishlist"
-            className="text-[#2A231B] hover:text-[#8B6D38] transition-colors"
+            className="w-9 h-9 rounded-full bg-white/70 border border-[#E6DEC8]/80 flex items-center justify-center text-[#2A231B] hover:border-[#C5A059] hover:text-[#8B6D38] transition-colors"
           >
-            <Heart className="w-[19px] h-[19px] stroke-[1.6]" />
+            <Heart className="w-4 h-4 stroke-[1.7]" />
           </Link>
 
           <Link
             href="/bag"
             aria-label="Shopping Bag"
-            className="relative text-[#2A231B] hover:text-[#8B6D38] transition-colors"
+            className="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/80 border border-[#E6DEC8] text-[12px] font-semibold text-[#1F1A14] hover:border-[#C5A059] transition-colors"
           >
-            <ShoppingBag className="w-[19px] h-[19px] stroke-[1.6]" />
-            <span className="absolute -top-2 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C5A059] text-[#1F1A14] text-[10px] font-bold flex items-center justify-center">
+            <ShoppingBag className="w-4 h-4 stroke-[1.7]" />
+            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#C5A059] text-[#1F1A14] text-[10px] font-bold flex items-center justify-center tabular-nums">
               {cartCount}
             </span>
+          </Link>
+
+          <Link
+            href="/shop"
+            className="hidden sm:inline-flex items-center px-4 py-2 rounded-full devi-gold-btn text-[11px] font-semibold uppercase tracking-[0.12em] whitespace-nowrap"
+          >
+            Explore
           </Link>
         </div>
       </div>
@@ -262,30 +262,6 @@ export function StorefrontHeader({
             >
               ORDERS &amp; TRACKING
             </Link>
-            {settings.header.showBespokeButton && (
-              onOpenBespoke ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileOpen(false);
-                    onOpenBespoke();
-                  }}
-                  className="py-2.5 text-left inline-flex items-center gap-2 text-[#2A231B] hover:text-[#8B6D38] cursor-pointer"
-                >
-                  <MessageSquare className="w-4 h-4 text-[#9A7B3E]" />
-                  <span>BESPOKE CONSULTATION</span>
-                </button>
-              ) : (
-                <Link
-                  href="/account/appointments"
-                  onClick={() => setMobileOpen(false)}
-                  className="py-2.5 inline-flex items-center gap-2 hover:text-[#8B6D38]"
-                >
-                  <MessageSquare className="w-4 h-4 text-[#9A7B3E]" />
-                  <span>BESPOKE CONSULTATION</span>
-                </Link>
-              )
-            )}
             {settings.header.showLocationButton && (
               <button
                 type="button"

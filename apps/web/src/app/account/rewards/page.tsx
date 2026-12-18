@@ -30,7 +30,7 @@ export default function AccountRewardsPage() {
                   {pts.toLocaleString("en-IN")} Points
                 </p>
                 <p className="text-xs text-[#6E6356] mt-1">
-                  Redeemable on craftsmanship charges &amp; bespoke styling (1 pt = ₹1 value).
+                  Redeemable on craftsmanship charges &amp; signature collections (1 pt = ₹1 value).
                 </p>
               </div>
               <Gift className="w-12 h-12 text-[#B59149]" />

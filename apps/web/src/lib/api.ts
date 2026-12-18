@@ -14,31 +14,23 @@ export function formatINR(amount: number): string {
 }
 
 export function getStoredToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("devi_access_token");
+  return null;
 }
 
-export function setStoredToken(token: string | null) {
+export function setStoredToken(_token: string | null) {
   if (typeof window === "undefined") return;
-  if (token) {
-    localStorage.setItem("devi_access_token", token);
-  } else {
-    localStorage.removeItem("devi_access_token");
-  }
+  localStorage.removeItem("devi_access_token");
 }
 
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = getStoredToken();
   const headers = new Headers(options.headers || {});
   if (!headers.has("Content-Type") && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
+  headers.set("X-Client-Platform", "web");
 
   let res = await fetch(`${API_BASE}${path}`, {
     ...options,
@@ -46,15 +38,13 @@ export async function apiFetch<T>(
     credentials: "include",
   });
 
-  if (res.status === 401 && token) {
+  if (res.status === 401 && path !== "/auth/refresh") {
     const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
       method: "POST",
+      headers: { "X-Client-Platform": "web" },
       credentials: "include",
     });
     if (refreshRes.ok) {
-      const data = (await refreshRes.json()) as { accessToken: string };
-      setStoredToken(data.accessToken);
-      headers.set("Authorization", `Bearer ${data.accessToken}`);
       res = await fetch(`${API_BASE}${path}`, {
         ...options,
         headers,

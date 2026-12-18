@@ -30,6 +30,13 @@ export interface UserProfile {
   avatarUrl: string | null;
   panVerified: boolean;
   panLast4: string | null;
+  mfaEnabled?: boolean;
+  dateOfBirth?: string | null;
+  isAgeVerified?: boolean;
+  parentalConsentStatus?: string;
+  guardianEmail?: string | null;
+  marketingOptIn?: boolean;
+  unsubscribedAt?: string | null;
   addresses: Array<{
     id: string;
     fullName: string;
@@ -66,10 +73,13 @@ interface AuthContextValue {
     phone: string;
     email: string;
     password: string;
+    dateOfBirth: string;
+    guardianEmail?: string;
+    marketingOptIn?: boolean;
   }) => Promise<UserProfile>;
   sendPasswordReset: (email: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
-  loginAdmin: (identifier: string, password: string) => Promise<UserProfile>;
+  loginAdmin: (identifier: string, password: string, totpCode?: string) => Promise<UserProfile>;
   logout: () => Promise<void>;
 }
 
@@ -122,19 +132,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [loading, setLoading] = useState(true);
   const manualAuthInFlightRef = useRef(false);
+  const userRef = useRef<UserProfile | null>(null);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const refreshUser = useCallback(async () => {
-    const token = getStoredToken();
-    if (!token) {
-      setUser(null);
-      setLoading(false);
-      return;
-    }
+    setStoredToken(null); // Purge any legacy localStorage token
     try {
       const profile = await apiFetch<UserProfile>("/users/me");
       setUser(profile);
     } catch {
-      setStoredToken(null);
       setUser(null);
     } finally {
       setLoading(false);
@@ -149,21 +158,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const auth = getFirebaseAuth();
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
-      if (fbUser && !getStoredToken() && !manualAuthInFlightRef.current) {
+      if (fbUser && !userRef.current && !manualAuthInFlightRef.current) {
         try {
           const isGoogle = fbUser.providerData.some(
             (p) => p.providerId === "google.com"
           );
           if (fbUser.emailVerified || isGoogle) {
             const idToken = await fbUser.getIdToken();
-            const res = await apiFetch<{ accessToken: string }>("/auth/firebase", {
+            await apiFetch("/auth/firebase", {
               method: "POST",
               body: JSON.stringify({
                 idToken,
                 mode: isGoogle ? "google" : "signin",
               }),
             });
-            setStoredToken(res.accessToken);
             const profile = await apiFetch<UserProfile>("/users/me");
             setUser(profile);
           }
@@ -176,11 +184,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loginWithOtp = async (identifier: string, otp: string) => {
-    const res = await apiFetch<{ accessToken: string }>("/auth/verify-otp", {
+    await apiFetch("/auth/verify-otp", {
       method: "POST",
       body: JSON.stringify({ identifier, otp }),
     });
-    setStoredToken(res.accessToken);
     const profile = await apiFetch<UserProfile>("/users/me");
     setUser(profile);
     return profile;
@@ -198,7 +205,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         try {
           const cred = await signInWithEmailAndPassword(auth, normalizedEmail, password);
           const idToken = await cred.user.getIdToken(true);
-          const res = await apiFetch<{ accessToken: string }>("/auth/firebase", {
+          await apiFetch("/auth/firebase", {
             method: "POST",
             body: JSON.stringify({
               idToken,
@@ -206,7 +213,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               password,
             }),
           });
-          setStoredToken(res.accessToken);
           const profile = await apiFetch<UserProfile>("/users/me");
           setUser(profile);
           return profile;
@@ -224,13 +230,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ) {
             try {
               const res = await apiFetch<{
-                accessToken: string;
                 firebaseSyncEmail?: string | null;
               }>("/auth/login", {
                 method: "POST",
                 body: JSON.stringify({ identifier: normalizedEmail, password }),
               });
-              setStoredToken(res.accessToken);
               const profile = await apiFetch<UserProfile>("/users/me");
               setUser(profile);
               if (res.firebaseSyncEmail) {
@@ -249,13 +253,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       // 10-digit Mobile Number sign in (resolved & bcrypt-verified on backend + synced if email exists)
       const res = await apiFetch<{
-        accessToken: string;
         firebaseSyncEmail?: string | null;
       }>("/auth/login", {
         method: "POST",
         body: JSON.stringify({ identifier: trimmed, password }),
       });
-      setStoredToken(res.accessToken);
       const profile = await apiFetch<UserProfile>("/users/me");
       setUser(profile);
       if (res.firebaseSyncEmail) {
@@ -272,7 +274,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const cred = await signInWithGooglePopup();
       const idToken = await cred.user.getIdToken(true);
-      const res = await apiFetch<{ accessToken: string }>("/auth/firebase", {
+      await apiFetch("/auth/firebase", {
         method: "POST",
         body: JSON.stringify({
           idToken,
@@ -280,7 +282,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           name: cred.user.displayName || undefined,
         }),
       });
-      setStoredToken(res.accessToken);
       const profile = await apiFetch<UserProfile>("/users/me");
       setUser(profile);
       return profile;
@@ -299,6 +300,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     phone: string;
     email: string;
     password: string;
+    dateOfBirth: string;
+    guardianEmail?: string;
+    marketingOptIn?: boolean;
   }) => {
     const auth = getFirebaseAuth();
     const cleanEmail = input.email.trim().toLowerCase();
@@ -312,19 +316,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         cleanEmail,
         input.password
       );
-    } catch (fbErr) {
-      manualAuthInFlightRef.current = false;
-      throw new Error(mapFirebaseAuthError(fbErr));
-    }
-
-    try {
       await updateProfile(createdCred.user, { displayName: cleanName }).catch(
         () => {}
       );
       await sendEmailVerification(createdCred.user).catch(() => {});
+    } catch (fbErr) {
+      const code =
+        typeof fbErr === "object" && fbErr !== null && "code" in fbErr
+          ? String((fbErr as { code?: unknown }).code || "")
+          : "";
 
+      if (code === "auth/email-already-in-use") {
+        try {
+          // If Firebase already has this email (e.g., pre-existing Firebase user missing from DB),
+          // verify credentials and sync/register the record in the database.
+          createdCred = await signInWithEmailAndPassword(
+            auth,
+            cleanEmail,
+            input.password
+          );
+        } catch {
+          manualAuthInFlightRef.current = false;
+          throw new Error(mapFirebaseAuthError(fbErr));
+        }
+      } else {
+        manualAuthInFlightRef.current = false;
+        throw new Error(mapFirebaseAuthError(fbErr));
+      }
+    }
+
+    try {
       const idToken = await createdCred.user.getIdToken(true);
-      const res = await apiFetch<{ accessToken: string }>("/auth/firebase", {
+      await apiFetch("/auth/firebase", {
         method: "POST",
         body: JSON.stringify({
           idToken,
@@ -332,15 +355,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           name: cleanName,
           phone: input.phone,
           password: input.password,
+          dateOfBirth: input.dateOfBirth,
+          ...(input.guardianEmail ? { guardianEmail: input.guardianEmail } : {}),
+          marketingOptIn: Boolean(input.marketingOptIn),
         }),
       });
-      setStoredToken(res.accessToken);
       const profile = await apiFetch<UserProfile>("/users/me");
       setUser(profile);
       return profile;
     } catch (backendErr) {
-      // Prevent orphan Firebase Auth records if DB validation/uniqueness rejects registration
-      await createdCred.user.delete().catch(() => {});
+      // Prevent orphan Firebase Auth records if DB validation/uniqueness rejects newly created registration
+      if (createdCred.user.metadata.creationTime === createdCred.user.metadata.lastSignInTime) {
+        await createdCred.user.delete().catch(() => {});
+      }
       throw backendErr instanceof Error
         ? backendErr
         : new Error("Could not create account.");
@@ -373,12 +400,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const loginAdmin = async (identifier: string, password: string) => {
-    const res = await apiFetch<{ accessToken: string }>("/auth/admin-login", {
+  const loginAdmin = async (identifier: string, password: string, totpCode?: string) => {
+    const res = await apiFetch<{ mfaRequired?: boolean; message?: string }>("/auth/admin-login", {
       method: "POST",
-      body: JSON.stringify({ identifier, password }),
+      body: JSON.stringify({ identifier, password, ...(totpCode ? { totpCode } : {}) }),
     });
-    setStoredToken(res.accessToken);
+    if (res.mfaRequired) {
+      throw new Error("MFA_REQUIRED");
+    }
     const profile = await apiFetch<UserProfile>("/users/me");
     setUser(profile);
     return profile;

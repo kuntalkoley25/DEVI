@@ -3,6 +3,9 @@ import { Cinzel, Cormorant_Garamond, Plus_Jakarta_Sans } from "next/font/google"
 import "./globals.css";
 import { AuthProvider } from "@/context/AuthContext";
 import { StoreSettingsProvider } from "@/context/StoreSettingsContext";
+import { ConsentProvider } from "@/context/ConsentContext";
+import { ConsentBanner } from "@/components/ConsentBanner";
+import { AgeOnboardingModal } from "@/components/AgeOnboardingModal";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -43,7 +46,13 @@ export default function RootLayout({
     <html lang="en" className={`${cormorant.variable} ${jakarta.variable} ${cinzel.variable}`}>
       <body className="min-h-screen bg-[#FAF7F0] text-[#1F1A14] antialiased">
         <StoreSettingsProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider>
+            <ConsentProvider>
+              {children}
+              <ConsentBanner />
+              <AgeOnboardingModal />
+            </ConsentProvider>
+          </AuthProvider>
         </StoreSettingsProvider>
       </body>
     </html>

@@ -11,6 +11,9 @@ app.listen(config.port, () => {
 // Background scheduler (PRD §7.1) releasing expired checkout stock locks every 60s
 setInterval(() => {
   releaseExpiredReservations().catch((err) => {
-    console.error("Reservation sweeper error:", err);
+    console.error(
+      "Reservation sweeper error:",
+      config.isProduction && err instanceof Error ? err.message : err
+    );
   });
 }, 60_000);
